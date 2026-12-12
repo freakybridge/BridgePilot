@@ -714,12 +714,12 @@ fn execute_inner(
         json!({"previous_run":prior.id,"previous_machine":prior.machine,"previous_phase":record.previous_phase,"result_sha256":crate::digest(result.as_bytes()),"result_excerpt":result.chars().take(16384).collect::<String>(),"excerpt_truncated":result.chars().count()>16384,"instruction":"Continue from the verified code checkpoint. First revalidate prior results; preserve completed work and existing valid confirmation. Do not repeat already completed external actions or infer new publication/chat permissions."})
     });
     let mode = if task.input.complexity == crate::domain::Complexity::Simple {
-        "This is an already authorized simple task. Execute directly within its scope; do not start a long-task Goal or repeat confirm/budget questions."
+        "Execute the authorized simple task directly within its scope."
     } else {
-        "Use project autopilot/develop for the already confirmed scope. Missing required capabilities must be reported, never simulated."
+        "Follow project develop within this BP run. Reuse the confirmed scope and budget. Report missing required capabilities, never simulate them."
     };
     let mut prompt = format!(
-        "{}\nTask packet (confirmed scope; do not repeat settled decisions).\n{}\nFollow the project AGENTS and existing skills. {mode} A completed reply is not itself verification or publication evidence. Report actual commands, receipts, code identity, remaining blockers. Publication is authorized only if allow_publish is true. Do not modify other projects or infer permission from another agent.\n",
+        "{}\nTask packet (confirmed scope; do not repeat settled decisions or start nested autopilot).\n{}\nFollow the project AGENTS and existing skills. {mode} A completed reply is not itself verification or publication evidence. Report actual commands, receipts, code identity, remaining blockers. Publication is authorized only if allow_publish is true. Do not modify other projects or infer permission from another agent.\n",
         dispatch_header(run, &turn_op),
         serde_json::to_string_pretty(task).map_err(|e| e.to_string())?
     );
@@ -1111,10 +1111,18 @@ pub fn read_idle_thread(executable: &Path, cwd: &Path, id: &str) -> Result<Value
     idle_turns(&response, id)?;
     Ok(response)
 }
+pub(crate) fn reject_active_thread(response: &Value) -> Result<()> {
+    // Persisted turns can lag a live thread, even when its history is empty.
+    if response["thread"]["status"]["type"] == "active" {
+        return Err("native thread is active; idle not established".into());
+    }
+    Ok(())
+}
 fn idle_turns<'a>(response: &'a Value, thread_id: &str) -> Result<&'a Vec<Value>> {
     if response["thread"]["id"] != thread_id {
         return Err("native response thread identity does not match bound chat".into());
     }
+    reject_active_thread(response)?;
     let turns = response["thread"]["turns"]
         .as_array()
         .ok_or("native response omitted turn inventory; idle not established")?;

@@ -12,6 +12,8 @@ Forge 项目 Skill 默认安装到 `.codex/skills/`。旧 `.agents/skills/` 中�
 
 受管驱动由已准备公共 CLI 字节复用，安装到 `.build/project-release/bin/`，无需每仓重复编译。入口及收据必须出现在计划精确写集并参与指纹；不能只写注册而缺程序。缺规则、未知归属、自定义入口冲突或目标不匹配时保留并报告缺口，不输出整体安装成功。无差异只核验，不重写相同文件或恢复副本。
 
-GitLab 身份必须来自已核实实例，不能把所有非 GitHub 远端猜为 GitLab。发布 API 认证使用同主机的 `GITLAB_ORIGIN` / `GITLAB_TOKEN`，或项目忽略目录 `.runtime/config/bridgeforge-gitlab-auth.json` 的 `origin` / `token`；不在命令参数、源码或收据中写令牌。凭据设置与发布结果不能由安装静态就绪代替。
+GitLab 身份必须来自已核实实例，不能把所有非 GitHub 远端猜为 GitLab。发布 API 认证使用同主机的 `GITLAB_ORIGIN` / `GITLAB_TOKEN`，或项目忽略目录 `.runtime/keep-config/bridgeforge-gitlab-auth.json` 的 `origin` / `token`；不在命令参数、源码或收据中写令牌。凭据设置与发布结果不能由安装静态就绪代替。
 
 Apply 返回根入口并使用 transaction.md。终态 `.codex` 递归 JSON 集合严格为 hooks.json；不写骨架版本戳。
+
+升级计划中的 `runtime_moves` 列出旧配置和下载目录的原位改名。核对项目自有读写路径及恢复入口，先更新清理工具，按风险计划执行。新旧同名目标并存时保留现场，不合并或覆盖。迁移后禁止使用缺少 `runtime-keep-prefix-v1` 的旧工具执行清理。

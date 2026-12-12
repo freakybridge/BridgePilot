@@ -1,6 +1,6 @@
 //! Template-only updater: immutable public builds, generic Template rules, and
 //! explicit retirement. No consumer configuration/ledger is interpreted.
-use bridgeforge_core::{build_identity, build_manifest, managed_paths, persistence,
+use bridgeforge_core::{artifact_migration, build_identity, build_manifest, managed_paths, persistence,
     product_manifest, project_lock::ProjectLock, template_standard};
 use serde_json::{Value, json};
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
@@ -148,6 +148,8 @@ pub struct Plan {
     binaries: BTreeSet<PathBuf>,
     source_inputs: String,
     bp_version_hash: String,
+    runtime_moves: Vec<(String, String)>,
+    runtime_fingerprint: String,
 }
 
 fn bp_version(product: &Path) -> Result<(String, String), String> {
@@ -159,12 +161,12 @@ fn bp_version(product: &Path) -> Result<(String, String), String> {
 }
 
 fn aggregate(root:&Path,product:&Path,product_bytes:&[u8],before:&BTreeMap<PathBuf,Option<Vec<u8>>>,writes:&BTreeMap<PathBuf,Vec<u8>>,
-    json_paths:&[String],recipe:Option<&crate::project_release::Recipe>,release_target:&Value,source_inputs:&str,bp_version_hash:&str)->Result<String,String> {
+    json_paths:&[String],recipe:Option<&crate::project_release::Recipe>,release_target:&Value,source_inputs:&str,bp_version_hash:&str,runtime_fingerprint:&str)->Result<String,String> {
     let records=before.iter().map(|(p,b)|json!({"path":p.strip_prefix(root).unwrap().to_string_lossy().replace('\\',"/"),"sha256":b.as_ref().map(|b|hash(b))})).collect::<Vec<_>>();
     let desired=writes.iter().map(|(p,b)|json!({"path":p.strip_prefix(root).unwrap().to_string_lossy().replace('\\',"/"),"sha256":hash(b)})).collect::<Vec<_>>();
     build_manifest::canonical_sha(&json!({"schema":1,"model":"template-only-v1","root":root,"product":product,"product_sha256":hash(product_bytes),
         "identity":build_identity::require()?,"json_paths":json_paths,"inputs":records,"desired":desired,"release_recipe":recipe,
-        "release_target":release_target,"source_inputs":source_inputs,"bp_version_hash":bp_version_hash}))
+        "release_target":release_target,"source_inputs":source_inputs,"bp_version_hash":bp_version_hash,"runtime_fingerprint":runtime_fingerprint}))
 }
 
 /// Retire the previous distribution by exact identity. The normal transaction
@@ -240,7 +242,9 @@ fn revalidate(plan:&Plan)->Result<(),String> {
     let before=plan.before.keys().map(|path|Ok((path.clone(),crate::project_sync::transaction_file_state(path)?))).collect::<Result<BTreeMap<_,_>,String>>()?;
     let json_paths=bridgeforge_skeleton::template::json_paths(&plan.root)?;
     let target=plan.release_recipe.as_ref().map(|r|crate::native_release::installation_target(&plan.root,&r.repository,r.gitlab_origin.as_deref())).transpose()?.unwrap_or(Value::Null);
-    if aggregate(&plan.root,&plan.product,&product,&before,&plan.writes,&json_paths,plan.release_recipe.as_ref(),&target,&source,&bp_version_hash)?!=plan.fingerprint {
+    let moves = artifact_migration::runtime_moves(&plan.root)?;
+    let runtime_fingerprint = artifact_migration::runtime_fingerprint(&plan.root, &moves)?;
+    if moves != plan.runtime_moves || aggregate(&plan.root,&plan.product,&product,&before,&plan.writes,&json_paths,plan.release_recipe.as_ref(),&target,&source,&bp_version_hash,&runtime_fingerprint)?!=plan.fingerprint {
         return Err("project or product drifted; regenerate plan".into());
     }
     Ok(())
@@ -355,15 +359,18 @@ pub fn plan_with_artifacts(root: &Path, product: &Path, requested:Option<&crate:
         if relative.ends_with(std::env::consts::EXE_SUFFIX) && !relative.ends_with(".json") {binaries.insert(path.clone());}
         if old.as_deref()!=Some(bytes.as_slice()) {changed.push(relative);writes.insert(path,bytes);}
     }
-    let fingerprint=aggregate(&root,&product,&product_bytes,&before,&writes,&json_paths,installation.recipe.as_ref(),&installation.report["target"],&source_inputs,&bp_version_hash)?;
+    let runtime_moves = artifact_migration::runtime_moves(&root)?;
+    let runtime_fingerprint = artifact_migration::runtime_fingerprint(&root, &runtime_moves)?;
+    let fingerprint=aggregate(&root,&product,&product_bytes,&before,&writes,&json_paths,installation.recipe.as_ref(),&installation.report["target"],&source_inputs,&bp_version_hash,&runtime_fingerprint)?;
     let retired = retirements.keys().map(|p| p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/")).collect::<Vec<_>>();
-    let risk = changed.iter().filter(|p| before[&root.join(p)].is_some()).cloned().chain(retired.iter().cloned()).collect::<Vec<_>>();
+    let risk = changed.iter().filter(|p| before[&root.join(p)].is_some()).cloned().chain(retired.iter().cloned())
+        .chain(runtime_moves.iter().map(|(from,_)|from.clone())).collect::<Vec<_>>();
     let safe = changed.iter().filter(|p| before[&root.join(p)].is_none()).cloned().collect::<Vec<_>>();
     let report = json!({"schema":1,"status":"planned","model":"template-only-v1",
         "aggregate_fingerprint":fingerprint,"safe":safe,"risk":risk,"retired":retired,"gaps":installation.gaps,"blockers":[],"release_installation":installation.report,
-        "target_json_paths":["hooks.json"],"version":contract["release_version"],"bp_product_version":bp_version,
+        "runtime_moves":runtime_moves,"target_json_paths":["hooks.json"],"version":contract["release_version"],"bp_product_version":bp_version,
         "public_installation":"receipt-bound; current tool bytes are included in aggregate_fingerprint"});
-    Ok(Plan {root, product, product_bytes, before, writes, retirements, fingerprint, report,release_recipe:installation.recipe,prepared,binaries,source_inputs,bp_version_hash})
+    Ok(Plan {root, product, product_bytes, before, writes, retirements, fingerprint, report,release_recipe:installation.recipe,prepared,binaries,source_inputs,bp_version_hash,runtime_moves,runtime_fingerprint})
 }
 
 fn backup(plan: &Plan, snapshots: &BTreeMap<PathBuf, Option<Vec<u8>>>) -> Result<PathBuf, String> {
@@ -391,14 +398,14 @@ pub fn apply(plan: Plan, fingerprint: &str, confirmed_risk: bool, prepared: &Pat
     revalidate(&plan)?;
     let snapshots = &plan.before;
     let writes = &plan.writes;
-    if writes.is_empty() && plan.retirements.is_empty() {
+    if writes.is_empty() && plan.retirements.is_empty() && plan.runtime_moves.is_empty() {
         let release=crate::project_release::verify_driver(&plan.root)?;
         return Ok(json!({"schema":1,"status":"succeeded","model":"template-only-v1","aggregate_fingerprint":fingerprint,
             "written":0,"retired":[],"recovery":null,"release_installation":release,"baseline":bridgeforge_skeleton::template::verify(&plan.root,true)?}));
     }
     let recovery = backup(&plan, snapshots)?;
-    crate::project_sync::install_template_transaction(&plan.root, writes, snapshots,
-        &plan.binaries, &plan.retirements, || {
+    crate::project_sync::install_transaction(&plan.root, writes, snapshots,
+        &plan.binaries, &plan.retirements, false, || {
             if bp_version(&plan.product)?.1 != plan.bp_version_hash || fs::read(plan.product.join(product_manifest::FILE)).map_err(|e| e.to_string())? != plan.product_bytes {
                 return Err("product changed during installation".into());
             }
@@ -406,9 +413,11 @@ pub fn apply(plan: Plan, fingerprint: &str, confirmed_risk: bool, prepared: &Pat
             bridgeforge_skeleton::template::verify(&plan.root, true)?;
             if let Some(r)=&plan.release_recipe {verify_target(&plan,&crate::native_release::installation_target(&plan.root,&r.repository,r.gitlab_origin.as_deref())?)?;}
             crate::project_release::verify_driver(&plan.root).map(|_| ())
-        })?;
+        }, || artifact_migration::migrate_reviewed_runtime(
+            &plan.root, &plan.runtime_moves, &plan.runtime_fingerprint
+        ))?;
     let retained_directories=bridgeforge_skeleton::template::prune_workflow_directories(&plan.root);
     Ok(json!({"schema":1,"status":"succeeded","model":"template-only-v1",
-        "aggregate_fingerprint":fingerprint,"retired":plan.report["retired"],
+        "aggregate_fingerprint":fingerprint,"retired":plan.report["retired"],"runtime_moves":plan.runtime_moves,
         "written":writes.len(),"recovery":recovery,"retained_directories":retained_directories,"release_installation":crate::project_release::verify_driver(&plan.root)?,"baseline":bridgeforge_skeleton::template::verify(&plan.root, true)?}))
 }

@@ -17,11 +17,7 @@ pub struct Selection {
 pub fn query(store: &Store, selection: Option<Selection>) -> Result<Value> {
     // Store::machine creates a new identity when missing. A listing must never
     // create one or mask a missing installation/configuration.
-    let identity: Value = read_json(
-        &store
-            .workspace
-            .join(".runtime/config/bridgepilot-machine.json"),
-    )?;
+    let identity: Value = read_json(&store.machine_path())?;
     let machine = identity["id"]
         .as_str()
         .filter(|id| crate::valid_id(id))

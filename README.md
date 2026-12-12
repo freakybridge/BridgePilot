@@ -65,7 +65,7 @@ BP 主产品、BF 与 orchestrator 分别管理版本。BP 以根 `VERSION` 为�
 
 通用 develop 继续组织调查、实现、必要验证和交付；Forge 配置化 `develop`、`git-sync --release/setup/migration` 及依赖旧 keep 配置的 cleanup 已明确退役。构建、版本与发布按项目原生入口处理，发布仍须明确授权。BP 旧账本自动交付认证同样退役，不将任务自动标为 Released。当前规则见[项目同步设计](doc/0_architecture/design/codex-project-sync.md)及[工厂原生开发交付](doc/0_architecture/design/development-completion.md)，本轮真实结果见[四项目退役记录](doc/1_delivery/template-retirement/requirements_2026-11-02_four-projects.md)。本地候选不代表已正式发布。
 
-单项目长任务或多个已讨论任务需要托管时，在该项目的新对话中输入：
+单项目托管需要 GPT-6.3 Astra。在桌面端「设置 → 通用」显示持续模式入口，回到项目对话选择该模型，点击推理滑块旁的 ∞，确认显示 Persistent，再输入：
 
 ```text
 $autopilot
@@ -73,9 +73,7 @@ $autopilot
 对话链接2
 ```
 
-也可在 `autopilot` 后直接描述需求。Agent 汇总已有决定、预检权限与环境，与你一次确认任务包和
-整体 token 预算后，在新对话统一实施和验收。时间只作估算；原生预算达到阈值后停止，在途调用
-可能超额。默认交付本地未提交改动。需要当前客户端的对话读取与 Goal 能力；详细流程见
+也可直接描述需求，例如 `$autopilot 修复导入失败并验证重试`。只有导入对话才需要读取来源。任务包和整体预算一次确认，在当前对话持续执行。预算为估算，无法保证按 token 强制停止。默认交付本地未提交改动。详见
 [autopilot Skill](source/forge/templates/skills/autopilot/SKILL.md)。
 
 重构已有项目时，使用 [refactor-scan Skill](source/forge/templates/skills/refactor-scan/SKILL.md)：

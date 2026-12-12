@@ -1,6 +1,6 @@
 //! Exact project-local cleanup. Planning is read-only; execution returns partial
 //! progress and never writes a receipt back into the removed artifact trees.
-use crate::artifact_paths::{BUILD, CONFIG, DEPS, DOWNLOAD, RUNTIME};
+use crate::artifact_paths::{BUILD, DEPS, RUNTIME};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -95,9 +95,7 @@ fn validate_cleanup_target(root: &Path, path: &Path) -> Result<(), String> {
             .components()
             .any(|part| !matches!(part, Component::Normal(_)))
         || !(relative.starts_with(RUNTIME) || relative.starts_with(BUILD))
-        || [CONFIG, DOWNLOAD]
-            .iter()
-            .any(|protected| crate::artifact_paths::within(&relative.to_string_lossy(), protected))
+        || crate::artifact_paths::runtime_kept(&relative.to_string_lossy())
         || (cfg!(windows) && relative.to_string_lossy().contains(':'))
     {
         return Err(format!(
@@ -120,6 +118,7 @@ pub struct Plan {
     entries: Vec<Entry>,
     roots: Vec<Entry>,
     targets: Vec<String>,
+    retained_runtime: Vec<String>,
     build: BuildPolicy,
     skipped: Vec<String>,
 }
@@ -316,6 +315,9 @@ impl Plan {
         // Validate the supplied path before canonicalization can hide a junction.
         crate::managed_paths::safe_join(root, RUNTIME, "cleanup root")?;
         let root = root.canonicalize().map_err(|e| e.to_string())?;
+        if !crate::artifact_migration::runtime_moves(&root)?.is_empty() {
+            return Err("legacy config/download still present; migrate runtime directories before cleanup".into());
+        }
         let mut build = build;
         // Match the same filesystem path spelling during selection and deletion.
         // In particular, a trailing '/.' must not turn a kept directory into
@@ -360,16 +362,26 @@ impl Plan {
                 Err(error) => return Err(error.to_string()),
             }
         }
-        for relative in [CONFIG, DOWNLOAD] {
-            build.keep.push(relative.into());
-            build.directories.insert(relative.into(), true);
+        let mut skipped = Vec::new();
+        for relative in build.keep.iter().filter(|p| crate::artifact_paths::within(p, RUNTIME)
+            && !crate::artifact_paths::runtime_kept(p)) {
+            // Preserve the existing permission-only retry, never a general
+            // runtime allowlist. Sharing conflicts are not access denials.
+            #[cfg(windows)]
+            if windows::Guard::permission_denied(&inspect(&root.join(relative))?) {
+                skipped.push(relative.clone());
+                continue;
+            }
+            return Err("runtime retention requires a user-designated top-level keep- name; --keep cannot override it".into());
         }
         if let Ok(image) = std::env::current_exe().and_then(|p| p.canonicalize()) {
             if let Ok(relative) = image.strip_prefix(&root) {
                 let relative = relative.to_string_lossy().replace('\\', "/");
-                if crate::artifact_paths::within(&relative, BUILD)
-                    || crate::artifact_paths::within(&relative, RUNTIME) {
+                if crate::artifact_paths::within(&relative, BUILD) {
                     build.keep.push(relative);
+                } else if crate::artifact_paths::within(&relative, RUNTIME)
+                    && !crate::artifact_paths::runtime_kept(&relative) {
+                    return Err("cannot run cleanup from a removable runtime directory".into());
                 }
             }
         }
@@ -381,7 +393,7 @@ impl Plan {
         let mut entries = Vec::new();
         let mut roots = Vec::new();
         let mut targets = Vec::new();
-        let mut skipped = Vec::new();
+        let mut retained_runtime = Vec::new();
         build.validate(&root)?;
         // A missing declared product does not justify retaining empty parents.
         // Recapture still detects newly appearing entries before deletion.
@@ -406,9 +418,19 @@ impl Plan {
             }
             roots.push(entry);
             for child in fs::read_dir(&path).map_err(|e| format!("cannot enumerate cleanup directory {}: {e}", path.display()))? {
+                let child = child.map_err(|e| format!("cannot read cleanup entry under {}: {e}", path.display()))?;
+                if relative == RUNTIME {
+                    let name = child.file_name();
+                    let key = format!("{RUNTIME}/{}", name.to_string_lossy());
+                    if crate::artifact_paths::runtime_kept(&key) {
+                        let entry = inspect(&child.path())?;
+                        retained_runtime.push(if entry.directory { format!("{key}/") } else { key });
+                        continue;
+                    }
+                }
                 collect_build(
                     &root,
-                    &child.map_err(|e| format!("cannot read cleanup entry under {}: {e}", path.display()))?.path(),
+                    &child.path(),
                     &keeps,
                     &mut entries,
                     &mut targets,
@@ -428,6 +450,9 @@ impl Plan {
                 .filter(|e| !e.directory && e.bytes == own_size)
             {
                 if windows::path_identity(&entry.path)? == own {
+                    if entry.path.starts_with(root.join(RUNTIME)) {
+                        return Err("cleanup executable has a hard link in removable runtime data".into());
+                    }
                     build.keep.push(
                         entry
                             .path
@@ -476,11 +501,13 @@ impl Plan {
             true
         });
         skipped.sort();
+        retained_runtime.sort();
         Ok(Self {
             root,
             entries,
             roots,
             targets,
+            retained_runtime,
             build,
             skipped,
         })
@@ -493,15 +520,10 @@ impl Plan {
             read_only: true,
             project_root: self.root.to_string_lossy().into_owned(),
             targets: self.targets.clone(),
-            preserved: [
-                vec![
-                    format!("{CONFIG}/"),
-                    format!("{DOWNLOAD}/"),
-                    format!("{DEPS}/"),
-                ],
-                self.build.keep.iter().filter(|p| ![CONFIG, DOWNLOAD].contains(&p.as_str())).cloned().collect(),
-            ]
-            .concat(),
+            preserved: std::iter::once(format!("{DEPS}/"))
+                .chain(self.retained_runtime.iter().cloned())
+                .chain(self.build.keep.iter().filter(|p| !crate::artifact_paths::within(p, RUNTIME)).cloned())
+                .collect(),
             planned_files: self.entries.iter().filter(|e| !e.directory).count(),
             planned_directories: self.entries.iter().filter(|e| e.directory && e.junction.is_none()).count(),
             planned_junctions: self.entries.iter().filter(|e| e.junction.is_some()).count(),
@@ -525,6 +547,7 @@ impl Plan {
         if current.entries != self.entries
             || current.roots != self.roots
             || current.targets != self.targets
+            || current.retained_runtime != self.retained_runtime
         {
             return Err("cleanup input paths or contents changed during preflight".into());
         }
@@ -741,6 +764,12 @@ fn require_absent(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(windows)]
+pub(crate) fn windows_file_id(path: &Path) -> Result<(u64, u64), String> {
+    let windows::Identity(volume, index) = windows::path_identity(path)?;
+    Ok((volume.into(), index))
+}
+
+#[cfg(windows)]
 mod windows {
     use super::*;
     use std::{
@@ -751,7 +780,7 @@ mod windows {
     use windows_sys::Win32::{Storage::FileSystem::*, System::{IO::{DeviceIoControl, OVERLAPPED}, Ioctl::FSCTL_GET_REPARSE_POINT, SystemServices::IO_REPARSE_TAG_MOUNT_POINT}};
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-    pub(super) struct Identity(u32, u64);
+    pub(super) struct Identity(pub(super) u32, pub(super) u64);
 
     /// Bound filesystem latency without changing the deletion order. On any
     /// error, join every worker and drop every acquired handle before returning.
@@ -952,14 +981,25 @@ mod windows {
             }
             Ok(())
         }
-        pub(super) fn open(entry: &Entry) -> Result<Self, String> {
+        fn options(entry: &Entry) -> OpenOptions {
             let mut options = OpenOptions::new();
             options
                 .read(true)
                 .access_mode(DELETE | FILE_READ_ATTRIBUTES | if entry.directory { 0 } else { 0x80000000 })
                 .share_mode(FILE_SHARE_READ)
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
-            let file = options.open(&entry.path).map_err(|e| {
+            options
+        }
+        pub(super) fn permission_denied(entry: &Entry) -> bool {
+            match Self::options(entry).open(&entry.path) {
+                Err(error) => error.raw_os_error() == Some(5),
+                Ok(_) if entry.directory && entry.junction.is_none() =>
+                    std::fs::read_dir(&entry.path).is_err_and(|e| e.raw_os_error() == Some(5)),
+                Ok(_) => false,
+            }
+        }
+        pub(super) fn open(entry: &Entry) -> Result<Self, String> {
+            let file = Self::options(entry).open(&entry.path).map_err(|e| {
                 format!(
                     "cleanup target busy or inaccessible: {}: {e}",
                     entry.path.display()

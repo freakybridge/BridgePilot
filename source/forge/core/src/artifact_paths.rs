@@ -7,8 +7,16 @@ pub const CONTRACT: &str = "three-directory-layout-v1";
 pub const RUNTIME: &str = ".runtime";
 pub const DEPS: &str = ".deps";
 pub const BUILD: &str = ".build";
-pub const CONFIG: &str = ".runtime/config";
-pub const DOWNLOAD: &str = ".runtime/download";
+pub const CONFIG: &str = ".runtime/keep-config";
+pub const DOWNLOAD: &str = ".runtime/keep-download";
+pub const KEEP_PREFIX: &str = "keep-";
+
+/// Only the first component below .runtime conveys the user's decision.
+pub fn runtime_kept(relative: &str) -> bool {
+    normalized(relative)
+        .strip_prefix(".runtime/")
+        .is_some_and(|tail| tail.starts_with(KEEP_PREFIX))
+}
 pub const TESTS: &str = ".runtime/tests";
 pub const TEST_RECEIPTS: &str = ".runtime/tests/test-receipts";
 pub const LEGACY_TEST_RECEIPTS: &str = ".runtime/test_receipts";

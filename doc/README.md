@@ -4,6 +4,10 @@ delivery_layout: flat
 
 # BridgePilot Documents
 
+- [普通同步授权与运行目录保留规则](1_delivery/runtime-keep/requirements_2026-12-13_sync-cleanup.md)
+
+- [GPT-6.3 Astra 协作规则审计与改造](1_delivery/astra-adaptation/requirements_2026-12-12_astra.md)（含持续模式、预算预估、接口核对和 30 个对照场景）。
+
 - [产品四段版本与 BP 组合来源](1_delivery/git-sync-performance/plan_2026-11-26_product-version.md)（本地验证通过，待用户验收）。
 
 - [BP 4.0.0 与四个登记项目的 Forge 22.0.0 升级](1_delivery/bridgepilot-update/batch_2026-11-26_forge-22.0.0.md)（四仓安装与重复规划通过，StratusAgent 保留项目自有提交检查）。

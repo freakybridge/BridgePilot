@@ -57,7 +57,9 @@ impl Config {
     }
 }
 fn config_path(s: &Store) -> PathBuf {
-    s.workspace.join(".runtime/config/bridgepilot-sync.json")
+    s.workspace
+        .join(bridgeforge_core::artifact_paths::CONFIG)
+        .join("bridgepilot-sync.json")
 }
 pub fn configure(s: &Store, c: Config) -> Result<Value> {
     c.check()?;

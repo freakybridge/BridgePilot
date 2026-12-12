@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "bridgeforge-cli"
-version = "24.1.0"
+version = "25.0.0"
 dependencies = [
  "bridgeforge-checks",
  "bridgeforge-core",
@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "bridgeforge-core"
-version = "12.1.0"
+version = "13.0.0"
 dependencies = [
  "chrono",
  "libc",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "bridgeforge-hook"
-version = "18.0.0"
+version = "18.0.1"
 dependencies = [
  "bridgeforge-checks",
  "bridgeforge-core",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "bridgeforge-workflow"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "bridgeforge-checks",
  "bridgeforge-core",

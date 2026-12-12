@@ -496,7 +496,8 @@ pub fn mark_dirty(payload: &Value) -> StepResult {
     let Some(raw) = input.get("file_path").and_then(Value::as_str) else {
         return StepResult::ok();
     };
-    let root = repo_root();
+    // On Windows both paths must use the same prefix for relative_display.
+    let root = normalize_path(&repo_root(), ".");
     let path = normalize_path(&root, raw);
     if !path_is_inside(&root, &path) {
         return StepResult::ok();

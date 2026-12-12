@@ -70,6 +70,18 @@ pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
 
 impl Store {
     pub fn open(root: &Path) -> Result<Self> {
+        let store = Self::open_for_runtime_migration(root)?;
+        if !bridgeforge_core::artifact_migration::runtime_moves(&store.workspace)?.is_empty() {
+            return Err(format!(
+                "BP workspace requires runtime-preview then runtime-migrate --root {} before use; preserve the existing machine identity",
+                store.workspace.display()
+            ));
+        }
+        Ok(store)
+    }
+
+    /// Only the explicit layout migration can inspect a pre-migration workspace.
+    fn open_for_runtime_migration(root: &Path) -> Result<Self> {
         if !root.is_absolute() {
             return Err("workspace must be an explicit absolute path".into());
         }
@@ -151,6 +163,32 @@ impl Store {
         persistence::atomic_write(&store.database_path(), &bytes).map_err(|e| e.to_string())?;
         fs::remove_file(candidate).map_err(|e| e.to_string())?;
         Ok(store)
+    }
+
+    /// Do not call machine() here. On a legacy layout it would mint a second identity.
+    pub fn runtime_layout(root: &Path, preview: bool) -> Result<Vec<(String, String)>> {
+        use bridgeforge_core::artifact_migration::{
+            migrate_reviewed_runtime, runtime_fingerprint, runtime_moves,
+        };
+        let store = Self::open_for_runtime_migration(root)?;
+        let moves = runtime_moves(&store.workspace)?;
+        let fingerprint = runtime_fingerprint(&store.workspace, &moves)?;
+        let before = store.read().map_err(|error| format!(
+            "{error}; preserve this workspace; if archive migration was interrupted, use the original core's storage-recover before runtime migration"
+        ))?;
+        if preview || moves.is_empty() {
+            return Ok(moves);
+        }
+        let _lock = store.writer_lock()?;
+        let now = store.read()?;
+        if before.archive_id != now.archive_id || before.revision != now.revision {
+            return Err("workspace changed during runtime migration".into());
+        }
+        if now.state.runs.values().any(|run| run.state.active()) {
+            return Err("use the original core to finish or explicitly reconcile active/unknown work (run-reconcile) before runtime migration".into());
+        }
+        migrate_reviewed_runtime(&store.workspace, &moves, &fingerprint)?;
+        Ok(moves)
     }
 
     fn finish_initial(self, candidate: &Path) -> Result<Self> {
@@ -423,9 +461,7 @@ impl Store {
         struct Machine {
             id: String,
         }
-        let path = self
-            .workspace
-            .join(".runtime/config/bridgepilot-machine.json");
+        let path = self.machine_path();
         ordinary(&path)?;
         if path.exists() {
             let value: Machine = read_json(&path)?;
@@ -435,6 +471,9 @@ impl Store {
             return Ok(value.id);
         }
         let _lock = self.writer_lock()?;
+        if !bridgeforge_core::artifact_migration::runtime_moves(&self.workspace)?.is_empty() {
+            return Err("runtime layout changed before machine creation".into());
+        }
         if path.exists() {
             return Ok(read_json::<Machine>(&path)?.id);
         }
@@ -443,6 +482,12 @@ impl Store {
         };
         persistence::atomic_write_json(&path, &value).map_err(|e| e.to_string())?;
         Ok(value.id)
+    }
+
+    pub fn machine_path(&self) -> PathBuf {
+        self.workspace
+            .join(bridgeforge_core::artifact_paths::CONFIG)
+            .join("bridgepilot-machine.json")
     }
 
     pub fn rebuild_index(&self) -> Result<PathBuf> {

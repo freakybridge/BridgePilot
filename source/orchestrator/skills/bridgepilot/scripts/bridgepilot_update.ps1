@@ -165,7 +165,15 @@ function Invoke-SourceUpdate {
     Assert-NotPending $InstallationHome
     foreach ($program in @('git', 'cargo', 'rustc')) { $null = Get-Command $program -ErrorAction Stop }
     $launcher = Join-Path $InstallationHome '.build/bridgepilot/bin/bp.exe'
-    $installation = Join-Path $InstallationHome '.runtime/config/bridgepilot-installation.json'
+    $config = Join-Path $InstallationHome '.runtime/keep-config'
+    $legacyConfig = Join-Path $InstallationHome '.runtime/config'
+    $legacyLayout = Test-Path -LiteralPath $legacyConfig
+    if ($legacyLayout) {
+        if (Test-Path -LiteralPath $config) { throw 'Both config and keep-config exist. Preserve both and resolve the conflict before upgrade.' }
+        $config = $legacyConfig
+    }
+    $installation = Join-Path $config 'bridgepilot-installation.json'
+    Assert-OrdinaryPath $installation
     if (Test-Path -LiteralPath $installation) {
         $existingRuntime = Invoke-Bp $launcher @('install-status', '--home', $InstallationHome)
         # The old core validates its own complete ownership registry before any update.
@@ -181,7 +189,8 @@ function Invoke-SourceUpdate {
         $script:UpdateStage = 'source'
         $commit = Update-Source $SourceRoot
         $receiptPath = Join-Path $SourceRoot '.runtime/bridgepilot-source-update/receipt.json'
-        if ((Test-Path -LiteralPath $installation) -and (Test-Path -LiteralPath $receiptPath)) {
+        if (!$legacyLayout -and !(Test-Path -LiteralPath (Join-Path $InstallationHome '.runtime/download')) -and
+            (Test-Path -LiteralPath $installation) -and (Test-Path -LiteralPath $receiptPath)) {
             $savedReceipt = Read-Json $receiptPath
             if (Test-CurrentInstallation $savedReceipt $commit $InstallationHome $SkillsRoot $existingRuntime $existingSkill) {
                 Assert-NotPending $InstallationHome
@@ -211,7 +220,8 @@ function Invoke-SourceUpdate {
         $script:RecoveryCore = $core
         $builtLauncher = Join-Path $target 'release/bp-launcher.exe'
         $identity = Invoke-Bp $core @('self-test')
-        if ($identity.program -ne 'bridgepilot' -or 'bp-source-update-v1' -notin $identity.capabilities) { throw 'The selected main commit does not support BP source updates.' }
+        if ($identity.program -ne 'bridgepilot' -or 'bp-source-update-v1' -notin $identity.capabilities -or
+            'bp-runtime-keep-prefix-v1' -notin $identity.capabilities) { throw 'The selected core lacks BP source updates or keep-config support.' }
         $bundle = Join-Path $SourceRoot ('.build/bridgepilot/bundles/' + $commit + '-' + [guid]::NewGuid().ToString('N'))
         $script:UpdateStage = 'bundle'
         $null = Invoke-Bp $core @('bundle', '--output', $bundle, '--core', $core, '--launcher', $builtLauncher)

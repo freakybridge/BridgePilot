@@ -2152,7 +2152,7 @@ pub fn install_generated_transaction_retiring(
     retirements: &BTreeMap<PathBuf, Vec<u8>>,
     verify_after: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    install_transaction(root, writes, snapshots, binaries, retirements, true, verify_after)
+    install_transaction(root, writes, snapshots, binaries, retirements, true, verify_after, || Ok(()))
 }
 
 /// Template-only transactions verify their final state after all retirements.
@@ -2164,10 +2164,10 @@ pub fn install_template_transaction(
     retirements: &BTreeMap<PathBuf, Vec<u8>>,
     verify_after: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    install_transaction(root, writes, snapshots, binaries, retirements, false, verify_after)
+    install_transaction(root, writes, snapshots, binaries, retirements, false, verify_after, || Ok(()))
 }
 
-fn install_transaction(
+pub(crate) fn install_transaction(
     root: &Path,
     writes: &BTreeMap<PathBuf, Vec<u8>>,
     snapshots: &BTreeMap<PathBuf, Option<Vec<u8>>>,
@@ -2175,6 +2175,7 @@ fn install_transaction(
     retirements: &BTreeMap<PathBuf, Vec<u8>>,
     legacy: bool,
     verify_after: impl FnOnce() -> Result<(), String>,
+    finish: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     for (path, bytes) in retirements {
         if writes.contains_key(path)
@@ -2244,7 +2245,8 @@ fn install_transaction(
                 }
             }
         }
-        Ok(())
+        // Directory migration must only run after the new tools are verified.
+        finish()
     })();
     if let Err(error) = result {
         let mut failures = Vec::new();

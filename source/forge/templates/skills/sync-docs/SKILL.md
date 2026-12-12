@@ -19,9 +19,9 @@ argument: 可选的改动重点或额外上下文
 
 ## 核心流程
 
-如需新报或调整任务预算，复用 `confirm` 的周额度预估与双数字格式；已有整包预算直接继承。
+沿用整包预算，新报或调整时按 `confirm` 的适用口径处理。
 
-1. 只读、审计或预览时跳过 Map 刷新，禁止写盘或清除脏标记；已授权同步使用 `.deps/bridgeforge/bin/bridgeforge-hook.exe project-map ensure-current`（非 Windows 去掉 `.exe`），成功无输出；入口不可用则直接搜索文档。
+1. 只读、审计或预览时跳过 Map 刷新，禁止写盘或清除脏标记。已授权同步时用项目 AGENTS 或 INSTALL 指定的 Hook 执行 `project-map ensure-current`（默认 `.deps/bridgeforge/bin/bridgeforge-hook.exe`，非 Windows 去掉 `.exe`），成功无输出；入口不可用则直接搜索文档。
 2. 读取 Git 状态与 diff，确定本轮实际修改文件和行为变化。
 3. 默认由主对话定位变更对应的既有文档，复用已核实的定位结果；确有可独立处理的定位任务且授权、预算允许时，再分派给 `light-explorer`：
    - 命中映射时，按表定位设计文档。

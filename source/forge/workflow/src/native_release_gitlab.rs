@@ -51,7 +51,7 @@ fn token(root: &Path, expected: &str) -> Result<String, Stop> {
     } else {
         let path = bridgeforge_core::managed_paths::safe_join(
             root,
-            ".runtime/config/bridgeforge-gitlab-auth.json",
+            &format!("{}/bridgeforge-gitlab-auth.json", bridgeforge_core::artifact_paths::CONFIG),
             "GitLab credentials",
         )
         .map_err(condition)?;

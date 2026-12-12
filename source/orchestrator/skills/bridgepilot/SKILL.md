@@ -7,15 +7,17 @@ argument: 无参数安装或更新；init、project add <项目目录>、handoff
 
 # BridgePilot
 
-当前源码候选已退役 Forge 项目版本 JSON、开发账本及相应 verify-development／verify-publication 自动认证；后文依赖旧账本的核验步骤仅作历史参考，不执行或恢复旧配置。项目构建、测试、版本及显式发布按原生入口核对；旧认证不可用时保持真实任务状态并报告能力缺口，不以 completed 或普通 Git 同步伪称 Released。项目登记、状态、原生归类、调度与换机边界继续遵循本入口。
+调度与单项目托管分开。以原生回执和项目证据核对结果，写任务交人工审阅。旧账本自动认证已退役，不从 completed 或普通 Git 同步推断 Released。
 
 用户只需给目标；复用已确认决定、范围和预算。安装与恢复的唯一完整说明是产品根 INSTALL.md。本 Skill 由 BP 管理，源位于 source/orchestrator/skills/bridgepilot/，不属于 Forge 通用 Skill 分发。
 
 ## 先定位本机入口
 
-安装到用户级 Skills 后，读取本 Skill 目录的 bridgepilot-local.json，以其实际 home 定位稳定入口 .build/bridgepilot/bin/bp.exe，通过 skill-status --home <home> --skills-root <实际根> 验证 bridgepilot、bridgepilot-update、bridgepilot-cleanup、bridgepilot-git-sync 的所有权与完整文件。各入口均由 BP 的 skill-install 管理，不进入 Forge 共享分发。以 home 的 .runtime/config/bridgepilot.json 定位私有 workspace；不把发行包或他人存档库当个人配置。
+安装到用户级 Skills 后，读取本 Skill 目录的 bridgepilot-local.json，以其实际 home 定位稳定入口 .build/bridgepilot/bin/bp.exe，通过 skill-status --home <home> --skills-root <实际根> 验证 bridgepilot、bridgepilot-update、bridgepilot-cleanup、bridgepilot-git-sync 的所有权与完整文件。各入口均由 BP 的 skill-install 管理，不进入 Forge 共享分发。以 home 的 .runtime/keep-config/bridgepilot.json 定位私有 workspace；不把发行包或他人存档库当个人配置。
 
 源码／安装 home 中的候选入口没有该本机绑定文件：先核对当前项目根及实际安装，不猜机器 ID 或编造路径。源码产物为 .build/bridgepilot/cargo/release/bp.exe。先使用 self-test／help 核验真实版本和能力；Skill 未安装／过旧／中断时沿 INSTALL 处理，不用旧程序冒充新命令。全新电脑的源码安装按根 INSTALL.md 的源码入口引导。
+
+发现旧 config 或 download 时依 INSTALL 处理。安装 home 由新程序安装事务迁移，源码根和私有工作区由支持 `bp-runtime-keep-prefix-v1` 的新程序按授权单独迁移。查询不迁移，禁止另建空白配置或机器身份。
 
 ## 无参数：安装或更新
 

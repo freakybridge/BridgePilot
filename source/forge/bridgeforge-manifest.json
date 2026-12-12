@@ -3528,7 +3528,7 @@
         }
       ]
     },
-    "release_version": "24.1.0",
+    "release_version": "25.0.0",
     "host": "codex",
     "stamp": ".codex/.bridgeforge_codex_version",
     "contract_target": ".codex/managed-skeleton.json",
@@ -3546,12 +3546,13 @@
         "source": "source/forge/templates/skills/cleanup/SKILL.md",
         "target": ".codex/skills/cleanup/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:a6a993c86ef55402a9b09f0030ce80bd54b4231393ab3cdf715ff5fab58c37af",
+        "current_sha256": "sha256:6c2eba30ac6b7978af94e03cee9fe5d67971866d3227c5989cf87a9407efad75",
         "previous_sha256": [
           "sha256:cbf06d481b5b42883fcd2825bc9a311f6de25ecf5401a7a3989e502615716d97",
           "sha256:c61860b618f2b6a4cfcf99faec633252f7aa98595871a2cab9a9272dac97cc0d",
           "sha256:7ad000f9e0a9b985b09c2d17d1ef596ca2e855da0b53f788b1d0aa8e8cf50eec",
-          "sha256:f79eba5e90577dcd5b5cf364515f5ce98cd2c5790d2313bdb98eb1864c92d493"
+          "sha256:f79eba5e90577dcd5b5cf364515f5ce98cd2c5790d2313bdb98eb1864c92d493",
+          "sha256:a6a993c86ef55402a9b09f0030ce80bd54b4231393ab3cdf715ff5fab58c37af"
         ],
         "relocation": {
           "id": "codex.project-workflow.cleanup.skill.md",
@@ -3650,13 +3651,14 @@
         "source": "source/forge/templates/maintenance/bridgeforge-codex/references/update.md",
         "target": ".codex/maintenance/bridgeforge-codex/references/update.md",
         "strategy": "whole",
-        "current_sha256": "sha256:510398c806e1f7838d4b9b3e2f5bc63d0117b264d24d41cba0d9ea90c0adcf7a",
+        "current_sha256": "sha256:100a52eb74a5c7d85ee28c05eb67cde707dc58c8a358a465ec3ffae351995d09",
         "previous_sha256": [
           "sha256:d50516728d61bdfbe768c6256fab49ca95d5bcf8c7e1c14e3220c227aa493087",
           "sha256:6a091d5419974a680c664b6589829d520c3f727d6130cb0c2f137913e8e9759c",
           "sha256:107b5d828a792ab74e2cae00b627386b7f1dccd174ec0cde20b2d84200c048ea",
           "sha256:b9a4cb47007b9d91caff8fd9f89a6918eeb52d5cfd8b8e7502058359a2d59546",
-          "sha256:acbf8e55d4d6485ad83740107dbeeefeb76f24fcdaa8e3e92905578299cbd726"
+          "sha256:acbf8e55d4d6485ad83740107dbeeefeb76f24fcdaa8e3e92905578299cbd726",
+          "sha256:510398c806e1f7838d4b9b3e2f5bc63d0117b264d24d41cba0d9ea90c0adcf7a"
         ]
       },
       {
@@ -3682,8 +3684,10 @@
         "source": "source/forge/templates/skills/archive-scan/SKILL.md",
         "target": ".codex/skills/archive-scan/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:e2ab974e9fc13fb65fd2c28419e1c97c0d0e34c5443a5fa666789558ccf09542",
-        "previous_sha256": [],
+        "current_sha256": "sha256:6d2f24e23725ac18fffc31ee4867df0e1626010153cdbdf02f8b59131679dccd",
+        "previous_sha256": [
+          "sha256:e2ab974e9fc13fb65fd2c28419e1c97c0d0e34c5443a5fa666789558ccf09542"
+        ],
         "relocation": {
           "id": "codex.project-workflow.archive-scan.skill.md",
           "previous_target": ".agents/skills/archive-scan/SKILL.md",
@@ -3703,8 +3707,11 @@
         "source": "source/forge/templates/skills/autopilot/SKILL.md",
         "target": ".codex/skills/autopilot/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:b4f59bd47d7d0cd9cbe470b77159fafe3440f5c86ba7393160395e44ff550dcf",
-        "previous_sha256": [],
+        "current_sha256": "sha256:85943f15850be62a9e7e4b05132b3391a7950a28e360ad9ca8e7a6dd3c39d326",
+        "previous_sha256": [
+          "sha256:b4f59bd47d7d0cd9cbe470b77159fafe3440f5c86ba7393160395e44ff550dcf",
+          "sha256:4f5b7e975e9de10a6370a01ccbaeffc44954f7b24dc5c0291b32562b858a6946"
+        ],
         "relocation": {
           "id": "codex.project-workflow.autopilot.skill.md",
           "previous_target": ".agents/skills/autopilot/SKILL.md",
@@ -3724,8 +3731,10 @@
         "source": "source/forge/templates/skills/autopilot/references/runtime.md",
         "target": ".codex/skills/autopilot/references/runtime.md",
         "strategy": "whole",
-        "current_sha256": "sha256:c3e8ec00a4778e2792908a194fdeaca640f465c7ba9d18a6e6e55d37d423ceac",
-        "previous_sha256": [],
+        "current_sha256": "sha256:7289c147f42b2d2d5019e60742d0af7bc1c0456f9a727e3aa0bf52b0e1474f77",
+        "previous_sha256": [
+          "sha256:c3e8ec00a4778e2792908a194fdeaca640f465c7ba9d18a6e6e55d37d423ceac"
+        ],
         "relocation": {
           "id": "codex.project-workflow.autopilot.references.runtime.md",
           "previous_target": ".agents/skills/autopilot/references/runtime.md",
@@ -3745,8 +3754,10 @@
         "source": "source/forge/templates/skills/collab/SKILL.md",
         "target": ".codex/skills/collab/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:bbcd5cbf6a0b119615427815a55e614c55b4d4af1f1bf46676e37bea0751b253",
-        "previous_sha256": [],
+        "current_sha256": "sha256:fb171b4e231687f17b6f197e37afb231ed5ac0abf7fb80c95b5d059e4b604708",
+        "previous_sha256": [
+          "sha256:bbcd5cbf6a0b119615427815a55e614c55b4d4af1f1bf46676e37bea0751b253"
+        ],
         "relocation": {
           "id": "codex.project-workflow.collab.skill.md",
           "previous_target": ".agents/skills/collab/SKILL.md",
@@ -3766,10 +3777,12 @@
         "source": "source/forge/templates/skills/confirm/SKILL.md",
         "target": ".codex/skills/confirm/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:7c6a3eb21a7720183b173b373fe1c2873ffbb1c57ffbb140754d62a60d6b988d",
+        "current_sha256": "sha256:c6a53523870f553ec2eb358758cb7bfeefc1ad02a04135424c7e7dd918f2390b",
         "previous_sha256": [
           "sha256:850fe88cd78f4598e2fa33ea126d36fcea4b5a07065226c40588d16c1a69bfb7",
-          "sha256:7919ff0f9a51e5ab0f8376b5e5996402684cc3ea3949b07a99c1c16b9de24654"
+          "sha256:7919ff0f9a51e5ab0f8376b5e5996402684cc3ea3949b07a99c1c16b9de24654",
+          "sha256:7c6a3eb21a7720183b173b373fe1c2873ffbb1c57ffbb140754d62a60d6b988d",
+          "sha256:8c50b70bc3224ad2039634f74d59ac5037910c244558cfdd4b62066351bb3c36"
         ],
         "relocation": {
           "id": "codex.project-workflow.confirm.skill.md",
@@ -3790,8 +3803,11 @@
         "source": "source/forge/templates/skills/confirm/references/weekly-quota.md",
         "target": ".codex/skills/confirm/references/weekly-quota.md",
         "strategy": "whole",
-        "current_sha256": "sha256:4dc91f611b1b594e8a5b33a6e16cce2bc049a7751be77ce918da5a28c61652ed",
-        "previous_sha256": [],
+        "current_sha256": "sha256:377d2c368d6815d66157ce6d2107337b916e85c49e55c7a4a73b1789459c0e55",
+        "previous_sha256": [
+          "sha256:4dc91f611b1b594e8a5b33a6e16cce2bc049a7751be77ce918da5a28c61652ed",
+          "sha256:e16c31e115c5f7ca591c5cd9e2a77fd36cfcec2476288864d805d129c1545214"
+        ],
         "relocation": {
           "id": "codex.project-workflow.confirm.references.weekly-quota.md",
           "previous_target": ".agents/skills/confirm/references/weekly-quota.md",
@@ -3874,8 +3890,11 @@
         "source": "source/forge/templates/skills/debate/SKILL.md",
         "target": ".codex/skills/debate/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:cf41d29f58b7c9acc599bbc61e4e8d124fabb36da7f768152da967a23004fdbe",
-        "previous_sha256": [],
+        "current_sha256": "sha256:3fd73ad9a53c2772d7deafc918475472fdaeedd6e47e00833a7a6dfe4fa69a15",
+        "previous_sha256": [
+          "sha256:cf41d29f58b7c9acc599bbc61e4e8d124fabb36da7f768152da967a23004fdbe",
+          "sha256:44ff08704643603f7c5fbfdc74935fc29b408c3ae3af74a6f65050fc9dfae024"
+        ],
         "relocation": {
           "id": "codex.project-workflow.debate.skill.md",
           "previous_target": ".agents/skills/debate/SKILL.md",
@@ -3971,12 +3990,13 @@
         "source": "source/forge/templates/skills/develop/SKILL.md",
         "target": ".codex/skills/develop/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:6148d0bae8d0c6b445317a439803a72785a94116930d6d977587550284f55bab",
+        "current_sha256": "sha256:efec13b903f6a2edaef49f2b3e43bc12ea5a07723a1235f4d736e7e28ee10558",
         "previous_sha256": [
           "sha256:12eed5cc7ede6870a33fd36727eebee279aceda827f9fdd18ce152de7cfd9e67",
           "sha256:fc953f08ba7ae316f14e61376d8e74d084a5eab155d47aa547a1050d4f3787ba",
           "sha256:f7905320cd62249a5c0c29f2bd45c463513a3b64d39ac1f990c2b3402c2a4557",
-          "sha256:983461f18d81d86556eeb89dc31c8bc6065092b011d0310e893b382a8967bb9f"
+          "sha256:983461f18d81d86556eeb89dc31c8bc6065092b011d0310e893b382a8967bb9f",
+          "sha256:6148d0bae8d0c6b445317a439803a72785a94116930d6d977587550284f55bab"
         ],
         "relocation": {
           "id": "codex.project-workflow.develop.skill.md",
@@ -3997,8 +4017,11 @@
         "source": "source/forge/templates/skills/escalate/SKILL.md",
         "target": ".codex/skills/escalate/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:f0647f3c0a70176b384a0764a61121fa2502ca6aa20214438fd35b8b00fae236",
-        "previous_sha256": [],
+        "current_sha256": "sha256:c079a3586703b8840bf28b8d841bdf77746de479b642ca39cbcdd704bcc5c0a5",
+        "previous_sha256": [
+          "sha256:f0647f3c0a70176b384a0764a61121fa2502ca6aa20214438fd35b8b00fae236",
+          "sha256:86f643c7e0cebba53afeafc4d79324966f93f5c3c876a0c08be9c71ad17bf9c9"
+        ],
         "relocation": {
           "id": "codex.project-workflow.escalate.skill.md",
           "previous_target": ".agents/skills/escalate/SKILL.md",
@@ -4039,8 +4062,11 @@
         "source": "source/forge/templates/skills/find-doc/SKILL.md",
         "target": ".codex/skills/find-doc/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:74a692b66f96c29e03883c75c077fc10fd6ba026624c56ce27f92512eff2d25e",
-        "previous_sha256": [],
+        "current_sha256": "sha256:c584dc4cb13fde0901589d974a86b6733db03078627fefb21d2db20e800d3257",
+        "previous_sha256": [
+          "sha256:74a692b66f96c29e03883c75c077fc10fd6ba026624c56ce27f92512eff2d25e",
+          "sha256:07e7a2def0384406bc179fdb8f63bf4acf61160c43b48bdc9c80449f52db301a"
+        ],
         "relocation": {
           "id": "codex.project-workflow.find-doc.skill.md",
           "previous_target": ".agents/skills/find-doc/SKILL.md",
@@ -4060,8 +4086,10 @@
         "source": "source/forge/templates/skills/focus/SKILL.md",
         "target": ".codex/skills/focus/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:d6eb386a5bf73e532d204f3c74885f236a0d571df8b85c1780733954ca8db3d4",
-        "previous_sha256": [],
+        "current_sha256": "sha256:1c2781aceda0790402684498fe80efc3886814003f075dd3b6c4d279570c6b98",
+        "previous_sha256": [
+          "sha256:d6eb386a5bf73e532d204f3c74885f236a0d571df8b85c1780733954ca8db3d4"
+        ],
         "relocation": {
           "id": "codex.project-workflow.focus.skill.md",
           "previous_target": ".agents/skills/focus/SKILL.md",
@@ -4081,7 +4109,7 @@
         "source": "source/forge/templates/skills/git-sync/SKILL.md",
         "target": ".codex/skills/git-sync/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:02a720ee4cf8479a02ba090f3558daed7179dcf23688880f63b6ee8252943d43",
+        "current_sha256": "sha256:1ceee86f7ed130e0edd95205e16c2bc4578704e77687408bc65db64c821ad80a",
         "previous_sha256": [
           "sha256:cc88742d4e1e71082815365040c27067eda3b77ef6b4b549f4c3dfc1d977048a",
           "sha256:82c645eece6261c6be3f81b7f968801ea43aa05266428be93fb3ac3d3193aeef",
@@ -4090,7 +4118,9 @@
           "sha256:459fd5cb4286d9f0bbd5d308dd2ef4d67c74d2acdbab71663d3c996e7c67bfde",
           "sha256:881812379dcda1800c92d2ce0c24cfd7d28742bf14e75bb070635f27a1859d34",
           "sha256:93dc154ddfa0b965e22a8bb15b54203dc6baef08b692e78b0cc65109f7cc91e4",
-          "sha256:b6ab572c2ffce1dc50d63a60ce6fec59c65fc25b5ae84a55a919e6a917ef12f2"
+          "sha256:b6ab572c2ffce1dc50d63a60ce6fec59c65fc25b5ae84a55a919e6a917ef12f2",
+          "sha256:02a720ee4cf8479a02ba090f3558daed7179dcf23688880f63b6ee8252943d43",
+          "sha256:b486698fe989f08b59dbacb30f508215f70170b7f47556d3ded5810f2255851d"
         ],
         "relocation": {
           "id": "codex.project-workflow.git-sync.skill.md",
@@ -4160,12 +4190,13 @@
         "source": "source/forge/templates/skills/git-sync/references/runtime-context.md",
         "target": ".codex/skills/git-sync/references/runtime-context.md",
         "strategy": "whole",
-        "current_sha256": "sha256:087f96a5fd9903f30c2adf565f03ca7c90306f8a61510f02aabaf6c4389c0b48",
+        "current_sha256": "sha256:9089099735e4c6a511e81aba9732ef7b86ffccd7608b75f349c35cba7e1be533",
         "previous_sha256": [
           "sha256:843ee21bccce0d61b04585a163390a05838ab42583feb9a6c60fd6a41b16ab6a",
           "sha256:9e0db9c8e9f0dfe5d292be35021adaf1ba75fbbab015422aae13b508c5438467",
           "sha256:e2f5cb7b5c811b3b2db675b4e6dd34a413d2dd9a9fe18aa0b7345a94cb1afc81",
-          "sha256:c87c2725dccf22c425b64c46d93135ae76bf804001a17c5a25a7633d3a122b4e"
+          "sha256:c87c2725dccf22c425b64c46d93135ae76bf804001a17c5a25a7633d3a122b4e",
+          "sha256:087f96a5fd9903f30c2adf565f03ca7c90306f8a61510f02aabaf6c4389c0b48"
         ],
         "relocation": {
           "id": "codex.project-workflow.git-sync.references.runtime-context.md",
@@ -4299,8 +4330,10 @@
         "source": "source/forge/templates/skills/summary/references/switch-mode.md",
         "target": ".codex/skills/summary/references/switch-mode.md",
         "strategy": "whole",
-        "current_sha256": "sha256:4b8b2724c385df1ee0d2d5b65939c2e99cfc048e3dadc94424c5fd25f2457d1a",
-        "previous_sha256": [],
+        "current_sha256": "sha256:a14ae93e9e33cc2027b6a3f1432def201d6a0d59d9d4b2acc043ee1605d75548",
+        "previous_sha256": [
+          "sha256:4b8b2724c385df1ee0d2d5b65939c2e99cfc048e3dadc94424c5fd25f2457d1a"
+        ],
         "relocation": {
           "id": "codex.project-workflow.summary.references.switch-mode.md",
           "previous_target": ".agents/skills/summary/references/switch-mode.md",
@@ -4320,8 +4353,10 @@
         "source": "source/forge/templates/skills/refactor-scan/SKILL.md",
         "target": ".codex/skills/refactor-scan/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:fb1a948d719fbf3da5857d73b9c80343775a9b51c05af4d644f0441d84bc5069",
-        "previous_sha256": [],
+        "current_sha256": "sha256:28e14f5fcab07224a4b486d64b3d1e878891744d5bb20585fd144924a7b06912",
+        "previous_sha256": [
+          "sha256:fb1a948d719fbf3da5857d73b9c80343775a9b51c05af4d644f0441d84bc5069"
+        ],
         "relocation": {
           "id": "codex.project-workflow.refactor-scan.skill.md",
           "previous_target": ".agents/skills/refactor-scan/SKILL.md",
@@ -4362,8 +4397,11 @@
         "source": "source/forge/templates/skills/sync-docs/SKILL.md",
         "target": ".codex/skills/sync-docs/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:84e8278811707f2bfa8651f8c71eee5708f02d4889ee9b14d711016104c9b61d",
-        "previous_sha256": [],
+        "current_sha256": "sha256:bc9f4271aab768dc4939b4cd685081f17cdbf1e00dd4202ecb39dfe19d637bc1",
+        "previous_sha256": [
+          "sha256:84e8278811707f2bfa8651f8c71eee5708f02d4889ee9b14d711016104c9b61d",
+          "sha256:1d72debdb8f9a5ddefdf95f6a0f6147edfda9941f1c0e4032990369b2830c48d"
+        ],
         "relocation": {
           "id": "codex.project-workflow.sync-docs.skill.md",
           "previous_target": ".agents/skills/sync-docs/SKILL.md",
@@ -4383,8 +4421,10 @@
         "source": "source/forge/templates/skills/todo/references/contract.md",
         "target": ".codex/skills/todo/references/contract.md",
         "strategy": "whole",
-        "current_sha256": "sha256:cd9ae1e62989caf72de5f83624b9fd59c36cd6c8ccf07d1fc7f1d78cb72ad90f",
-        "previous_sha256": [],
+        "current_sha256": "sha256:0442799310f1b4261665dc2bd7b66f2e95bce7508907927b9114c80c47111229",
+        "previous_sha256": [
+          "sha256:cd9ae1e62989caf72de5f83624b9fd59c36cd6c8ccf07d1fc7f1d78cb72ad90f"
+        ],
         "relocation": {
           "id": "codex.project-workflow.todo.references.contract.md",
           "previous_target": ".agents/skills/todo/references/contract.md",
@@ -4404,8 +4444,10 @@
         "source": "source/forge/templates/skills/todo/SKILL.md",
         "target": ".codex/skills/todo/SKILL.md",
         "strategy": "whole",
-        "current_sha256": "sha256:43128595e71c8ffb3dbef80994a4cd945bd5f142b76ec1d76464773af9151dea",
-        "previous_sha256": [],
+        "current_sha256": "sha256:df9da026f8190b152b60429460c42e32f57e3c4493780998b51ba4adc5caa05f",
+        "previous_sha256": [
+          "sha256:43128595e71c8ffb3dbef80994a4cd945bd5f142b76ec1d76464773af9151dea"
+        ],
         "relocation": {
           "id": "codex.project-workflow.todo.skill.md",
           "previous_target": ".agents/skills/todo/SKILL.md",
@@ -4458,7 +4500,7 @@
           "public": {
             "begin": "<!-- BRIDGEFORGE:PUBLIC:BEGIN -->",
             "end": "<!-- BRIDGEFORGE:PUBLIC:END -->",
-            "current_sha256": "sha256:40a58041f0bd280559175dbce895e3bc368813718f202ebb2e8b8c20376ba22f"
+            "current_sha256": "sha256:2b088a9fb243e11595cceba8309865d99d4721a5db6f1cbb8d32f5a7bdca859a"
           },
           "project": {
             "begin": "<!-- BRIDGEFORGE:PROJECT:BEGIN -->",
@@ -4478,7 +4520,7 @@
             ]
           }
         },
-        "current_sha256": "sha256:e2a8b5a6f8e31662ed998f7c4bb77d1b770b3278d96d5fee1978a0219eb66cfc",
+        "current_sha256": "sha256:f13d64dd2ac689e3067367fffdce37a4e52c5c21654d6f2be4ff46132318bcb8",
         "render": "project-name"
       },
       {
@@ -4677,7 +4719,7 @@
         "source": "Cargo.lock",
         "target": ".codex/hooks/Cargo.lock",
         "strategy": "whole",
-        "current_sha256": "sha256:abc8f109b3805d83cf3a012daecd6e58d82695879911f253b5edbb4fc827c4d9",
+        "current_sha256": "sha256:5e9bf1cfe39c5fd155f7ecbe7a56b451fc1ffc6b5bfe2f8a63f9d71834c9234a",
         "render": "public-runtime-lock"
       },
       {
@@ -4770,14 +4812,14 @@
         "source": "source/forge/cli/Cargo.toml",
         "target": ".codex/hooks/source/cli/Cargo.toml",
         "strategy": "whole",
-        "current_sha256": "sha256:2096c2b5b637302cbc2c6e0e47121d40ae813290d376cd9bb8436e158e6a70e9"
+        "current_sha256": "sha256:0df3bc87d6fcba77d5aa250658494717e46f88039687a37a594d49caa65732a8"
       },
       {
         "id": "codex.hooks.crates-bridgeforge-cli-src-main-rs",
         "source": "source/forge/cli/src/lib.rs",
         "target": ".codex/hooks/source/cli/src/lib.rs",
         "strategy": "whole",
-        "current_sha256": "sha256:08b98f6bb43ed51c8eab41665322c95e75d365887f9df0fad6a4fbc89b53f267"
+        "current_sha256": "sha256:38c777348778154df2c60606b820ec38f196daa3f35cce1cb74140ec79db7ff3"
       },
       {
         "id": "codex.hooks.source-cli-src-main-rs",
@@ -4805,7 +4847,7 @@
         "source": "source/forge/core/Cargo.toml",
         "target": ".codex/hooks/source/core/Cargo.toml",
         "strategy": "whole",
-        "current_sha256": "sha256:302f049241a3dc8b040a8c9e30a9561d5250136419b74e312ba70bd405ee8c80"
+        "current_sha256": "sha256:08595f8af888ac8587e937b0c472c164070d7192d85370520ec5101c692f509f"
       },
       {
         "id": "codex.hooks.crates-bridgeforge-core-src-artifact-cache-rs",
@@ -4819,21 +4861,21 @@
         "source": "source/forge/core/src/artifact_cleanup.rs",
         "target": ".codex/hooks/source/core/src/artifact_cleanup.rs",
         "strategy": "whole",
-        "current_sha256": "sha256:07f766e68b4a4fb474b2d7d42bed8cf3e6e4363c3cbd53f13bf499717c305445"
+        "current_sha256": "sha256:aec6bbfe4c4bd0e9ab4d8df0c4f390a38fc08354225343f1a0207ac48a9d73cd"
       },
       {
         "id": "codex.hooks.source-core-src-artifact-migration-rs",
         "source": "source/forge/core/src/artifact_migration.rs",
         "target": ".codex/hooks/source/core/src/artifact_migration.rs",
         "strategy": "whole",
-        "current_sha256": "sha256:eff52714ce22b2150d63976d02aa3f70dcee15f937208749d2e069513bea5e16"
+        "current_sha256": "sha256:22a50b5486dced5e529b812e40ac72121a8a08309f9888eab8337c59689a8e24"
       },
       {
         "id": "codex.hooks.source-core-src-artifact-paths-rs",
         "source": "source/forge/core/src/artifact_paths.rs",
         "target": ".codex/hooks/source/core/src/artifact_paths.rs",
         "strategy": "whole",
-        "current_sha256": "sha256:69ede7bc11391684de5f135732bc185dd1f0c084061d9a211b54d9960fecb85f"
+        "current_sha256": "sha256:0ee23c407cf007cbb0ecd5887a0ebdaac664177a2aeec7b53ce6ebc19243f9d1"
       },
       {
         "id": "codex.hooks.source-core-src-build-identity-rs",
@@ -5036,7 +5078,7 @@
         "source": "source/forge/core/src/template_assets.rs",
         "target": ".codex/hooks/source/core/src/template_assets.rs",
         "strategy": "whole",
-        "current_sha256": "sha256:1b1f23d4845080d8c77e806f740146a9f4c52da6e097b687c1f4b8506f8a2ece"
+        "current_sha256": "sha256:e72cbc3c07f1ce0607911af5aacc6c2b329483aebb313205a5d294004316e84d"
       },
       {
         "id": "codex.hooks.source-core-src-template-standard-rs",
@@ -5057,7 +5099,7 @@
         "source": "source/forge/hook/Cargo.toml",
         "target": ".codex/hooks/source/hook/Cargo.toml",
         "strategy": "whole",
-        "current_sha256": "sha256:9b598fb2e7b231ff088acacf29728b8d1a1171fc2d3940870211807434e2802c"
+        "current_sha256": "sha256:03e30786c93fde59caeb8196479f8a3df320f8ce1846fb5d1858bc9f7b46ca50"
       },
       {
         "id": "codex.hooks.source-hook-build-rs",
@@ -5099,7 +5141,7 @@
         "source": "source/forge/hook/src/project_map.rs",
         "target": ".codex/hooks/source/hook/src/project_map.rs",
         "strategy": "whole",
-        "current_sha256": "sha256:77d5ffe8c886df76a3dcfb1a275146dba575ed8aa170bf4da71ef67e054cad34"
+        "current_sha256": "sha256:b22809ef661b8e3308eab73659d5c6365e60f790fc7990e1141370045d951d1e"
       },
       {
         "id": "codex.hooks.src-session-rs",
@@ -5232,14 +5274,14 @@
         "source": "source/forge/workflow/Cargo.toml",
         "target": ".codex/hooks/source/workflow/Cargo.toml",
         "strategy": "whole",
-        "current_sha256": "sha256:8fa8dd21cb5ffd90895ac5aedf756cc862027054d2fbc26d46f7e62ea35b4cbc"
+        "current_sha256": "sha256:5e3f6604d498e181ba3dc15a01c1f6fea8cf45fbdf6386d14e42d8e4f139e36d"
       },
       {
         "id": "codex.hooks.source-workflow-src-artifact-cleanup-rs",
         "source": "source/forge/workflow/src/artifact_cleanup.rs",
         "target": ".codex/hooks/source/workflow/src/artifact_cleanup.rs",
         "strategy": "whole",
-        "current_sha256": "sha256:bf5edba79437f40f77328b376a51bc177354cf2c0fc5f438f13dc8e65b6b9144"
+        "current_sha256": "sha256:39e30c3ddb4e124ba91239e9e5450a04f17d8a06353fd92fb2e3ab9dfde1097b"
       },
       {
         "id": "codex.hooks.source-workflow-src-config-retirement-rs",
@@ -5267,7 +5309,7 @@
         "source": "source/forge/workflow/src/git_sync_preflight.rs",
         "target": ".codex/hooks/source/workflow/src/git_sync_preflight.rs",
         "strategy": "whole",
-        "current_sha256": "sha256:1a2e60c1657ba5556c409549e562349819196f1d17a1431eb955c74c8eb700d1"
+        "current_sha256": "sha256:6b096a3b40d91966c9c38c2785656631b2cdcbe3e040813b8b14166b67c786ca"
       },
       {
         "id": "codex.hooks.crates-bridgeforge-core-src-git-sync-timing-rs",
@@ -5302,7 +5344,7 @@
         "source": "source/forge/workflow/src/native_release_gitlab.rs",
         "target": ".codex/hooks/source/workflow/src/native_release_gitlab.rs",
         "strategy": "whole",
-        "current_sha256": "sha256:bd28e3c3155b77fe45447548d5e5c266f2152f1eab9c391794917c11b0e73e29"
+        "current_sha256": "sha256:495c747eedec97d5742ff538f554272d695992ed115911eab05f4b1b05e15328"
       },
       {
         "id": "codex.hooks.source-workflow-src-native-release-platform-rs",
@@ -5337,7 +5379,7 @@
         "source": "source/forge/workflow/src/project_sync.rs",
         "target": ".codex/hooks/source/workflow/src/project_sync.rs",
         "strategy": "whole",
-        "current_sha256": "sha256:3ba6e6280ce7c9f9be1613a0e1a75370b0f26a14d0c6b1c4ed88f4160452125f"
+        "current_sha256": "sha256:69853b3c6a6726fd6de481390adeeea3a6dc17dc5897f58ec9a48f136bda331d"
       },
       {
         "id": "codex.hooks.crates-bridgeforge-core-src-public-artifacts-rs",
@@ -5358,7 +5400,7 @@
         "source": "source/forge/workflow/src/template_sync.rs",
         "target": ".codex/hooks/source/workflow/src/template_sync.rs",
         "strategy": "whole",
-        "current_sha256": "sha256:fdce6ae24821478c593c13fc8b56079c43633ea6d187ca47415610ac3a58fa49"
+        "current_sha256": "sha256:a3d869c79928917fe6b5070e95e10abd199614ed5e3722e46dc21ea05e07f108"
       }
     ],
     "baseline_model": "current-only",
@@ -5405,15 +5447,15 @@
             "status": "ok",
             "build_identity": {
               "protocol": 1,
-              "source_tree_sha256": "sha256:ec9095735be163836ae189a6fd3bc7970aac39d17f134460e20b739416e24c1a",
-              "lockfile_sha256": "sha256:abc8f109b3805d83cf3a012daecd6e58d82695879911f253b5edbb4fc827c4d9"
+              "source_tree_sha256": "sha256:cb8c0a16bb4b52970cabeda38fb99bfd18657d8ecce64984df8d6a0dd314f220",
+              "lockfile_sha256": "sha256:5e9bf1cfe39c5fd155f7ecbe7a56b451fc1ffc6b5bfe2f8a63f9d71834c9234a"
             }
           }
         },
-        "source_tree_sha256": "sha256:ec9095735be163836ae189a6fd3bc7970aac39d17f134460e20b739416e24c1a",
-        "lockfile_sha256": "sha256:abc8f109b3805d83cf3a012daecd6e58d82695879911f253b5edbb4fc827c4d9",
+        "source_tree_sha256": "sha256:cb8c0a16bb4b52970cabeda38fb99bfd18657d8ecce64984df8d6a0dd314f220",
+        "lockfile_sha256": "sha256:5e9bf1cfe39c5fd155f7ecbe7a56b451fc1ffc6b5bfe2f8a63f9d71834c9234a",
         "build_recipe_sha256": "sha256:38f32bc9a727a88db971e8bcf9c71d1f9e3dc0cd9a68a6f560bcd48bda07c444",
-        "self_test_sha256": "sha256:127d702fb2c711de7cc8ddf0d23dfb97e75c548f7f522f06fcc8b283e68827d3",
+        "self_test_sha256": "sha256:ae08ea643a76e5a078effd05df212900b2c9cdd72e0735363aa0ff23a6c69631",
         "source_projection": "public-runtime-v1"
       },
       {
@@ -5457,15 +5499,15 @@
             "status": "ok",
             "build_identity": {
               "protocol": 1,
-              "source_tree_sha256": "sha256:ec9095735be163836ae189a6fd3bc7970aac39d17f134460e20b739416e24c1a",
-              "lockfile_sha256": "sha256:abc8f109b3805d83cf3a012daecd6e58d82695879911f253b5edbb4fc827c4d9"
+              "source_tree_sha256": "sha256:cb8c0a16bb4b52970cabeda38fb99bfd18657d8ecce64984df8d6a0dd314f220",
+              "lockfile_sha256": "sha256:5e9bf1cfe39c5fd155f7ecbe7a56b451fc1ffc6b5bfe2f8a63f9d71834c9234a"
             }
           }
         },
-        "source_tree_sha256": "sha256:ec9095735be163836ae189a6fd3bc7970aac39d17f134460e20b739416e24c1a",
-        "lockfile_sha256": "sha256:abc8f109b3805d83cf3a012daecd6e58d82695879911f253b5edbb4fc827c4d9",
+        "source_tree_sha256": "sha256:cb8c0a16bb4b52970cabeda38fb99bfd18657d8ecce64984df8d6a0dd314f220",
+        "lockfile_sha256": "sha256:5e9bf1cfe39c5fd155f7ecbe7a56b451fc1ffc6b5bfe2f8a63f9d71834c9234a",
         "build_recipe_sha256": "sha256:cf5fb262a1e28cd8e05979b29b633143e52ae3cd1b62eeea56d9f55da70d1e5e",
-        "self_test_sha256": "sha256:df4c1f683a08d05a4768b78ed315d08328f7e39aaf63216b53d93dbe01ab2f32",
+        "self_test_sha256": "sha256:5ad3f1260fa8bcd932e8ba13755636e8f3bf6a86a6471a1341477cca3c413191",
         "source_projection": "public-runtime-v1"
       }
     ],

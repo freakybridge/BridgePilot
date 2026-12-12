@@ -61,6 +61,7 @@ fn args(values: Vec<String>) -> Result<(String, BTreeMap<String, String>)> {
         "checkpoint-probe" => &["workspace", "project", "remote", "ref", "source"],
         "verify-development" | "verify-publication" => &["workspace", "expected", "input"],
         "configure" => &["product-root", "workspace"],
+        "runtime-preview" | "runtime-migrate" => &["root"],
         "init" | "status" | "actions" | "rebuild-index" | "storage-preview" => &["workspace"],
         "storage-migrate" => &["workspace", "expected", "source"],
         "storage-recover" => &["workspace", "source"],
@@ -115,6 +116,12 @@ fn receipt(snapshot: crate::store::Snapshot, result: Value) -> Value {
 pub fn run(values: Vec<String>) -> Result<Value> {
     bridgepilot_execution::set_program_version(bridgepilot_install::versions::BP_VERSION.trim())?;
     let (command, options) = args(values)?;
+    if matches!(command.as_str(), "runtime-preview" | "runtime-migrate") {
+        return bridgepilot_install::configuration::runtime_layout(
+            Path::new(get(&options, "root")?),
+            command == "runtime-preview",
+        );
+    }
     if command == "skill-probe" {
         return codex::skill_probe(
             Path::new(get(&options, "codex")?),
@@ -145,7 +152,7 @@ pub fn run(values: Vec<String>) -> Result<Value> {
     }
     if command == "help" {
         return Ok(
-            json!({"schema":1,"commands":["init","configure","status","actions","project-add","project-list","task-add","task-revise","task-confirm","task-hold","task-observe","run-prepare","operation-attempt","run-bind","chat-restore","chat-group","project-probe","execute","supervise","report-review","development-probe","verify-development","verify-publication","wake-plan","wake-attempt","wake-bind","wake-revise","wake-check","run-reconcile","pause","resume","rebuild-index","probe","self-test","versions","bundle","install","install-preview","install-status","install-recover","install-rollback","sync-configure","sync-enrol","sync-upload","sync-download","sync-reconcile","sync-cancel-pending","sync-fence-pending","checkpoint-probe","handoff-status","handoff-release","handoff-accept","handoff-cancel","handoff-continue","legacy-server-probe","skill-probe","environment-check","environment-install","skill-install-preview","skill-install","skill-status","skill-recover","storage-preview","storage-migrate","storage-recover"],"input":"Internal JSON requests; direct mutations require --expected <archive revision>; supervise owns its bounded CAS loop","workspace":"configured private workspace; user query entry remains status"}),
+            json!({"schema":1,"commands":["init","configure","runtime-preview","runtime-migrate","status","actions","project-add","project-list","task-add","task-revise","task-confirm","task-hold","task-observe","run-prepare","operation-attempt","run-bind","chat-restore","chat-group","project-probe","execute","supervise","report-review","development-probe","verify-development","verify-publication","wake-plan","wake-attempt","wake-bind","wake-revise","wake-check","run-reconcile","pause","resume","rebuild-index","probe","self-test","versions","bundle","install","install-preview","install-status","install-recover","install-rollback","sync-configure","sync-enrol","sync-upload","sync-download","sync-reconcile","sync-cancel-pending","sync-fence-pending","checkpoint-probe","handoff-status","handoff-release","handoff-accept","handoff-cancel","handoff-continue","legacy-server-probe","skill-probe","environment-check","environment-install","skill-install-preview","skill-install","skill-status","skill-recover","storage-preview","storage-migrate","storage-recover"],"input":"Internal JSON requests; direct mutations require --expected <archive revision>; supervise owns its bounded CAS loop","workspace":"configured private workspace; user query entry remains status"}),
         );
     }
     if command == "versions" {
@@ -154,7 +161,7 @@ pub fn run(values: Vec<String>) -> Result<Value> {
     }
     if command == "self-test" {
         return Ok(
-            json!({"schema":1,"program":"bridgepilot","version":bridgepilot_install::versions::BP_VERSION.trim(),"components":bridgepilot_install::versions::compiled()?,"portable_package_schemas":[1,2],"capabilities":["bp-product-versions-v1","bp-task-archive-v1","bp-confirm-gate-v1","bp-client-action-outbox-v1","bp-owned-stdio-v1","bp-explicit-pause-scope-v1","bp-bounded-supervision-v1","bp-readonly-report-review-v1","bp-native-chat-handoff-v1","bp-native-project-assignment-v1","bp-native-heartbeat-v1","bp-private-archive-sync-v1","bp-explicit-machine-handoff-v1","bp-portable-install-v1","bp-unified-skill-v1","bp-user-skill-v1","bp-independent-update-skill-v1","bp-source-update-v1","bp-update-first-v1","bp-project-catalog-v1","bp-parallel-cleanup-skill-v1","bp-git-sync-skill-v1","bp-prerequisite-install-v1","bp-sqlite-archive-v1","bp-sqlite-status-v1","bp-task-events-v1","bp-permanent-task-number-v1","bp-json-import-v1"],"archive_reader_features":["custody-v1","sqlite-v1"],"installed_home_supported":true,"desktop_creation":"native-client-action","native_heartbeat_available":true,"wakeup_requires_observed_registration":true,"automatic_takeover":false}),
+            json!({"schema":1,"program":"bridgepilot","version":bridgepilot_install::versions::BP_VERSION.trim(),"components":bridgepilot_install::versions::compiled()?,"portable_package_schemas":[1,2],"capabilities":["bp-product-versions-v1","bp-runtime-keep-prefix-v1","bp-task-archive-v1","bp-confirm-gate-v1","bp-client-action-outbox-v1","bp-owned-stdio-v1","bp-explicit-pause-scope-v1","bp-bounded-supervision-v1","bp-readonly-report-review-v1","bp-native-chat-handoff-v1","bp-native-project-assignment-v1","bp-native-heartbeat-v1","bp-private-archive-sync-v1","bp-explicit-machine-handoff-v1","bp-portable-install-v1","bp-unified-skill-v1","bp-user-skill-v1","bp-independent-update-skill-v1","bp-source-update-v1","bp-update-first-v1","bp-project-catalog-v1","bp-parallel-cleanup-skill-v1","bp-git-sync-skill-v1","bp-prerequisite-install-v1","bp-sqlite-archive-v1","bp-sqlite-status-v1","bp-task-events-v1","bp-permanent-task-number-v1","bp-json-import-v1"],"archive_reader_features":["custody-v1","sqlite-v1"],"installed_home_supported":true,"desktop_creation":"native-client-action","native_heartbeat_available":true,"wakeup_requires_observed_registration":true,"automatic_takeover":false}),
         );
     }
     if command == "probe" {

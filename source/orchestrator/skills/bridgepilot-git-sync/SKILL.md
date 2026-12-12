@@ -5,7 +5,7 @@ description: 对 BridgePilot 已登记下游项目批量执行 git-sync；默认
 
 # bridgepilot-git-sync
 
-由当前控制对话编排，复用各项目实际安装的 [git-sync](../git-sync/SKILL.md)。显式调用授权本轮所选项目的对应模式；咨询、查看名单或修改技能本身不授权同步或发布。
+由当前控制对话编排，逐项目读取该项目根目录下的 `.codex/skills/git-sync/SKILL.md`，沿用其受管入口。显式调用授权本轮所选项目的对应模式；咨询、查看名单或修改技能本身不授权同步或发布。
 
 ## 模式
 

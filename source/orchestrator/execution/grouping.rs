@@ -97,7 +97,7 @@ fn assignment_intent(
         .get(run_id)
         .ok_or("missing grouping run")?;
     let thread = run.thread_id.as_deref().ok_or("bound thread required")?;
-    // Only retry the local intent, before any native RPC. Each attempt checks
+    // Only retry the local intent, before any native write. Each attempt checks
     // current ownership/spec/binding/pause and reuses an existing operation.
     store.update(|s| {
         context(s, run, machine)?;
@@ -143,7 +143,7 @@ pub(crate) fn ensure_limited(
     let root = fs::canonicalize(&run.binding.root).map_err(|e| e.to_string())?;
     ordinary(&root)?;
     let thread = run.thread_id.as_deref().unwrap();
-    let (operation, fresh) = assignment_intent(store, &snapshot, run_id, &machine, source, &root)?;
+    let mut attempted = None;
     let result = (|| -> Result<Value> {
         let mut rpc = Rpc::start_limited(executable, &root, Some(deadline))?;
         let mut cursor = Value::Null;
@@ -186,6 +186,10 @@ pub(crate) fn ensure_limited(
             return Err("native project roots changed during grouping".into());
         }
         let before = read_thread(&mut rpc, thread, &root)?;
+        // A busy chat has not attempted a write. Do not consume its single assignment.
+        crate::codex::reject_active_thread(&before)?;
+        let (operation, fresh) = assignment_intent(store, &snapshot, run_id, &machine, source, &root)?;
+        attempted = Some(operation.clone());
         if before["thread"]["projectId"] != server_id {
             if !fresh {
                 return Err("prior native assignment is unresolved or drifted; readback does not permit repeating the write".into());
@@ -201,6 +205,7 @@ pub(crate) fn ensure_limited(
             }
         }
         let observed = read_thread(&mut rpc, thread, &root)?;
+        crate::codex::reject_active_thread(&observed)?;
         let project_after = rpc.call("project/read", json!({"projectId":server_id}))?;
         if observed["thread"]["projectId"] != server_id
             || project_after["project"]["id"] != server_id
@@ -244,6 +249,14 @@ pub(crate) fn ensure_limited(
             json!({"schema":1,"status":"native_grouping_verified","run":run_id,"operation":operation,"desktop_project_id":run.binding.desktop_project_id,"native_project_id":server_id,"thread_id":thread,"cwd":root,"proof":proof,"project":project_after["project"],"thread_observation":observed["thread"],"membership_observation":member,"task_turn_started":false}),
         )
     })();
+    // Preserve failure reporting for an existing assignment even on a failed preflight.
+    let Some(operation) = attempted.or_else(|| {
+        snapshot.state.operations.values()
+            .find(|o| o.run == run_id && o.kind == "assign_execution_project")
+            .map(|o| o.id.clone())
+    }) else {
+        return result;
+    };
     if let Err(error) = &result {
         let _ = store.update(|s| {
             let o = s

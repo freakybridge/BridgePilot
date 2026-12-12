@@ -8,6 +8,140 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// A directory rename preserves all data, including empty directories. Do not
+/// read credentials or enumerate a user's download tree to plan the rename.
+pub fn runtime_moves(root: &Path) -> Result<Vec<(String, String)>, String> {
+    use crate::artifact_paths::{CONFIG, DOWNLOAD};
+    let mut moves = Vec::new();
+    for (from, to) in [(".runtime/config", CONFIG), (".runtime/download", DOWNLOAD)] {
+        let source = directory_state(root, from)?;
+        let target = directory_state(root, to)?;
+        if source.is_some() {
+            if target.is_some() {
+                return Err(format!("runtime migration conflict: both {from} and {to} exist; preserve both"));
+            }
+            moves.push((from.to_owned(), to.to_owned()));
+        }
+    }
+    Ok(moves)
+}
+
+fn directory_state(root: &Path, relative: &str) -> Result<Option<fs::Metadata>, String> {
+    let path = crate::managed_paths::safe_join(root, relative, "runtime migration")?;
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_dir() => Ok(Some(metadata)),
+        Ok(_) => Err(format!("runtime migration expects a directory: {relative}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot verify {relative}: {e}")),
+    }
+}
+
+/// Stable across a rename and configuration writes during home installation.
+pub fn runtime_directory_id(root: &Path, relative: &str) -> Result<(u64, u64), String> {
+    let _metadata = directory_state(root, relative)?.ok_or("runtime directory disappeared")?;
+    #[cfg(windows)]
+    return crate::artifact_cleanup::windows_file_id(&root.join(relative));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok((_metadata.dev(), _metadata.ino()))
+    }
+    #[cfg(not(any(windows, unix)))]
+    Err("runtime directory identity unavailable".into())
+}
+
+/// Bind the approved source directories to a project-sync plan. A rename
+/// transfers their current contents intact, never an older copy of the files.
+pub fn runtime_fingerprint(root: &Path, moves: &[(String, String)]) -> Result<String, String> {
+    let mut hash = Sha256::new();
+    for (from, to) in moves {
+        let metadata = directory_state(root, from)?.ok_or("runtime migration source disappeared")?;
+        hash.update(format!("{from}:{to}:{:?}:{:?}", metadata.created().ok(), metadata.modified().ok()));
+        let (volume, index) = runtime_directory_id(root, from)?;
+        hash.update(volume.to_le_bytes());
+        hash.update(index.to_le_bytes());
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn move_runtime_dir(root: &Path, from: &str, to: &str) -> Result<(), String> {
+    if directory_state(root, from)?.is_none() || directory_state(root, to)?.is_some() {
+        return Err(format!("runtime directories changed: {from} -> {to}"));
+    }
+    rename_new(&root.join(from), &root.join(to))
+        .map_err(|e| format!("cannot rename {from} to {to}: {e}"))
+}
+
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let (from, to) = (wide(from), wide(to));
+    // MoveFileW fails if the destination appeared after the precheck.
+    if unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    #[cfg(target_os = "linux")]
+    let code = unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE) };
+    #[cfg(target_os = "macos")]
+    let code = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if code != 0 { return Err(std::io::Error::last_os_error()); }
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn rename_new(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::other("exclusive runtime rename unavailable on this platform"))
+}
+
+pub fn migrate_reviewed_runtime(
+    root: &Path, moves: &[(String, String)], fingerprint: &str,
+) -> Result<(), String> {
+    if runtime_moves(root)? != moves || runtime_fingerprint(root, moves)? != fingerprint {
+        return Err("runtime migration inputs changed; regenerate plan".into());
+    }
+    let ids = moves.iter().map(|(from, _)| runtime_directory_id(root, from))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut done = 0;
+    let result = (|| {
+        for (from, to) in moves {
+            if runtime_directory_id(root, from)? != ids[done] {
+                return Err(format!("runtime directory replaced: {from}"));
+            }
+            move_runtime_dir(root, from, to)?;
+            done += 1;
+        }
+        if !runtime_moves(root)?.is_empty() {
+            return Err("legacy runtime directory reappeared during migration".to_string());
+        }
+        for ((_, to), id) in moves.iter().zip(&ids) {
+            if runtime_directory_id(root, to)? != *id {
+                return Err(format!("runtime migration target replaced: {to}"));
+            }
+        }
+        Ok(())
+    })();
+    if let Err(mut error) = result {
+        for ((from, to), id) in moves[..done].iter().zip(&ids).rev() {
+            if runtime_directory_id(root, to) != Ok(*id) {
+                error.push_str(&format!("; rollback incomplete: preserve changed destination {to}"));
+            } else if let Err(e) = move_runtime_dir(root, to, from) {
+                error.push_str(&format!("; rollback incomplete: {e}"));
+            }
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
 pub fn legacy_build_outputs(root: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
     let mut files = crate::artifact_cache::legacy_files(root)?;
     let directory = crate::managed_paths::safe_join(

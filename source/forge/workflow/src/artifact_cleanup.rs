@@ -52,7 +52,7 @@ pub fn command_with_products(
             index += 1;
         }
         if !reviewed || evidence.is_empty() {
-            return Err("review current build/startup products and runtime dependencies, then pass --products-reviewed, --evidence <native file> and each exact --keep <project-relative path>".into());
+            return Err("review current build products, then pass --products-reviewed, --evidence <native file> and each exact --keep <build path>; only top-level keep- names preserve runtime data".into());
         }
         let root = root.ok_or("cleanup requires an explicit --root project path")?;
         managed_paths::safe_join(&root, artifact_paths::RUNTIME, "cleanup project root")?;

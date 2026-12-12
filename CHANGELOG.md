@@ -1,5 +1,21 @@
 # Changelog
 
+## [BP 8.0.0] - 未发布
+
+- orchestrator 0.22.0 整合 install 0.14.0、storage 0.2.0 和 transfer 0.2.0。配置与下载迁移到 `.runtime/keep-config/` 和 `.runtime/keep-download/`。旧工作区与源码根使用 runtime-preview / runtime-migrate，安装 home 随新版安装事务迁移，保留机器身份和绑定。升级前先核清旧版在途任务，见 INSTALL.md。
+
+- 单项目 `autopilot` 的最低基线调整为 GPT-6.3 Astra，须在桌面端启用持续模式。取消独立 Goal 启动和原生预算停止阈值，改用整包估算。需要保证精确截断的任务不能用该估算代替硬限制。
+- orchestrator 0.21.1 纳入 bridgepilot-execution 0.2.2 和 bridgepilot-install 0.13.1。总管派发不再嵌套单项目托管，历史回合为空或已结束时仍拒绝把明确活跃的线程当作空闲。随包私有流程按项目原生证据核对写任务，取消对退役自动认证命令的指引。
+
+## [25.0.0] - Forge 未发布
+
+- 普通 `$git-sync` 即授权全仓正常改动和已有待推送提交，不再重复确认，显式限制和发布授权不变。预检报告本地待推送范围。
+- bridgeforge-core 13.0.0、workflow 0.21.0 和 factory 0.17.0 采用首层 `keep-` 规则。仅用户决定运行资料保留项。骨架更新在新版工具核验后原位迁移旧配置与下载目录，新旧路径冲突时阻止覆盖。旧版清理器不可用于新布局。
+
+- bridgeforge-hook 18.0.1 修复 Windows 下项目根目录与编辑路径前缀不一致导致的文档变更漏标，恢复 Stop 时按需刷新项目索引。
+- 单项目托管只支持上述持续模式，交接保留累计估算和执行现场。普通开发、Git 操作和发布的授权边界保持不变。
+- 公共工作流按项目入口定位 CLI 和 Hook，澄清手动任务锚共享范围，独立研判按证据报告分歧或一致意见。
+
 ## [BP 7.0.0]
 
 - GitHub Release 保留版本标签与更新说明，源码由 GitHub 提供。使用旧版预编译附件的用户请下载对应标签源码，按根目录 INSTALL.md 编译；需要便携包时可在本地运行 `bp bundle`。

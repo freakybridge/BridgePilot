@@ -98,7 +98,7 @@ fn journal(home: &Path) -> PathBuf {
     home.join(".runtime/bridgepilot-skill/journal.json")
 }
 fn marker(home: &Path) -> PathBuf {
-    home.join(".runtime/config/bridgepilot-user-skill.json")
+    install::skill_config(home)
 }
 fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     ordinary(path)?;
@@ -118,6 +118,7 @@ fn roots(home: &Path, skills: &Path) -> Result<(PathBuf, PathBuf)> {
         return Err("absolute installed home and Codex skills root required".into());
     }
     let home = fs::canonicalize(home).map_err(|e| e.to_string())?;
+    bridgeforge_core::artifact_migration::runtime_moves(&home)?;
     // Canonicalize the existing parent without creating anything during preview.
     let skills = if skills.exists() {
         fs::canonicalize(skills).map_err(|e| e.to_string())?
@@ -441,6 +442,9 @@ fn check_journal(j: &Journal, home: &Path, skills: &Path) -> Result<()> {
 }
 pub fn install(home: &Path, skills: &Path, preview: bool) -> Result<Value> {
     let (home, skills) = roots(home, skills)?;
+    if !bridgeforge_core::artifact_migration::runtime_moves(&home)?.is_empty() {
+        return Err("upgrade the BP installation before installing its user Skills".into());
+    }
     let before = plan(&home, &skills)?;
     if preview {
         return Ok(

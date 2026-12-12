@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "bridgeforge-cli"
-version = "24.1.0"
+version = "25.0.0"
 dependencies = [
  "bridgeforge-checks",
  "bridgeforge-core",
@@ -71,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "bridgeforge-core"
-version = "12.1.0"
+version = "13.0.0"
 dependencies = [
  "chrono",
  "libc",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "bridgeforge-factory"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "bridgeforge-checks",
  "bridgeforge-core",
@@ -102,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "bridgeforge-hook"
-version = "18.0.0"
+version = "18.0.1"
 dependencies = [
  "bridgeforge-checks",
  "bridgeforge-core",
@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "bridgeforge-workflow"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "bridgeforge-checks",
  "bridgeforge-core",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "bridgepilot-execution"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bridgeforge-core",
  "bridgepilot-storage",
@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "bridgepilot-install"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "bridgeforge-core",
  "bridgepilot-storage",
@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "bridgepilot-orchestrator"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "bridgeforge-core",
  "bridgepilot-execution",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "bridgepilot-storage"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "bridgeforge-core",
  "bridgepilot-tasks",
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "bridgepilot-transfer"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "bridgeforge-core",
  "bridgepilot-execution",

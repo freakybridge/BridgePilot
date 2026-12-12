@@ -20,15 +20,22 @@ def local_path(value):
     return Path(value)
 
 
+def config_path(root, filename):
+    if not root.is_absolute():
+        raise ValueError("home and workspace must be absolute")
+    runtime = root / ".runtime"
+    if (runtime / "config").exists() or (runtime / "download").exists():
+        raise ValueError("legacy BP runtime layout requires migration before project selection")
+    return runtime / "keep-config" / filename
+
+
 def snapshot(binding_path, selectors=()):
     binding = read_json(Path(binding_path))
     if binding.get("product") != "BridgePilot":
         raise ValueError("binding is not owned by BridgePilot")
     home = local_path(binding["home"])
-    workspace = local_path(read_json(home / ".runtime/config/bridgepilot.json")["workspace"])
-    if not home.is_absolute() or not workspace.is_absolute():
-        raise ValueError("home and workspace must be absolute")
-    machine = read_json(workspace / ".runtime/config/bridgepilot-machine.json")["id"]
+    workspace = local_path(read_json(config_path(home, "bridgepilot.json"))["workspace"])
+    machine = read_json(config_path(workspace, "bridgepilot-machine.json"))["id"]
     db = workspace / "doc/5_project_knowledgebase/bridgepilot/bridgepilot.sqlite3"
     # mode=ro rejects a missing archive instead of creating an empty replacement.
     connection = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)

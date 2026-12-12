@@ -154,6 +154,13 @@ pub(super) fn inspect(root: &Path, runner: &dyn ProcessRunner) -> CommandOutcome
             ],
             Duration::from_secs(30),
         )?;
+        // The index can be clean while earlier commits still need review.
+        // Pin both ends, and identify this as local tracking data, not a fetch.
+        let push_base = git.required(
+            &["rev-parse", "--verify", "@{push}^{commit}"],
+            Duration::from_secs(30),
+        )?;
+        let (push_ahead, push_behind) = git.ahead_behind_target(&push_base)?;
         let status = git.status()?;
         let dirty = !status.is_empty();
         let (unstaged, staged) = if dirty {
@@ -181,7 +188,9 @@ pub(super) fn inspect(root: &Path, runner: &dyn ProcessRunner) -> CommandOutcome
             "branch":branch,"head":head,"upstream":upstream,"push_target":push_target,
             "working_tree":if dirty {"dirty"} else {"clean"},
             "status_porcelain":status,"diff_stat":{"unstaged":unstaged,"staged":staged},
-            "diff_review_required":dirty,"remote_state":"not_fetched",
+            "diff_review_required":dirty || push_ahead > 0,"remote_state":"not_fetched",
+            "push_ahead":push_ahead,"push_behind":push_behind,
+            "push_review_range":format!("{push_base}..{head}"),
             "version":fs::read_to_string(root.join("VERSION")).ok().map(|s|s.trim().to_string())
         }))
     })();

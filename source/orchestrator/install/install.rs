@@ -6,6 +6,8 @@ use crate::{
     store::{Store, ordinary, read_json},
 };
 use bridgeforge_core::{
+    artifact_migration::{migrate_reviewed_runtime, runtime_directory_id, runtime_fingerprint, runtime_moves},
+    artifact_paths::CONFIG,
     ProcessRequest, ProcessRunner, SemVer, SystemProcessRunner, file_lock::FileLock, persistence,
 };
 use serde::{Deserialize, Serialize};
@@ -18,7 +20,7 @@ use std::{
     time::Duration,
 };
 
-const RULES:&[u8]="# BridgePilot\n\n这是 BridgePilot 的安装控制入口。先读取 [BP 工作流](source/orchestrator/skills/bridgepilot/SKILL.md)，只推进当前用户已授权的任务。私有工作区以 .runtime/config/bridgepilot.json 为准；安装升级不授权业务提交或发布，不修改原生 Memory。\n".as_bytes();
+const RULES:&[u8]="# BridgePilot\n\n这是 BridgePilot 的安装控制入口。先读取 [BP 工作流](source/orchestrator/skills/bridgepilot/SKILL.md)，只推进当前用户已授权的任务。私有工作区以 .runtime/keep-config/bridgepilot.json 为准；安装升级不授权业务提交或发布，不修改原生 Memory。\n".as_bytes();
 const README:&[u8]="# BridgePilot\n\n在 Codex 中打开本目录并给出项目目标。由 BP 读取私有任务档案，确认必要方向后推进。\n\n- [安装、升级与换机](INSTALL.md)\n- [BP 工作流](source/orchestrator/skills/bridgepilot/SKILL.md)\n".as_bytes();
 const GUIDE: &[u8] = r#"# BridgePilot 安装与恢复
 
@@ -40,9 +42,11 @@ BP 主产品从 1.0.0 起独立编号，bp versions 展示 BP、BF 来源引用�
 
 历史 0.8.0 起包含 bridgeforge-update-skill.md；BP 2.0.0 起同一稳定资产 ID 改用 bridgepilot-update-skill.md 和 source/orchestrator/skills/bridgepilot-update/SKILL.md。历史包按原合同识别，新入口由 BP 独立安装，不进入 Forge 共享分发。
 
-包包含 payload/bp-core.exe、payload/bp-launcher.exe 和 package.json。新机准备 Git、GitHub CLI 与 Codex 登录，无需编译 Rust。先初始化独立私有工作区：`bp-core.exe init --workspace <绝对路径>`。用 `install-preview --bundle <包目录> --home <独立绝对目录> --workspace <工作区>` 零写入检查，再将命令换成 install。在 Codex 打开 home；稳定入口是 `.build/bridgepilot/bin/bp.exe`，从 home/.runtime/config/bridgepilot.json 定位档案。
+包包含 payload/bp-core.exe、payload/bp-launcher.exe 和 package.json。新机准备 Git、GitHub CLI 与 Codex 登录，无需编译 Rust。先初始化独立私有工作区：`bp-core.exe init --workspace <绝对路径>`。用 `install-preview --bundle <包目录> --home <独立绝对目录> --workspace <工作区>` 零写入检查，再将命令换成 install。在 Codex 打开 home；稳定入口是 `.build/bridgepilot/bin/bp.exe`，从 home/.runtime/keep-config/bridgepilot.json 定位档案。
 
-升级用新包重复 preview/install，最后切换 current，配置和旧完整包保留。中断先 install-recover --home，回退用 install-rollback --home；旧程序不能读真实档案时拒绝。安装不迁移或回滚档案、不修改 PATH、旧 Forge、共享 Skill 或凭据。用户编辑过的受管文件不覆盖。
+旧私有工作区先用新 core 执行 `runtime-preview --root <工作区绝对路径>`。核实目录归属并获准后，执行 `runtime-migrate --root <同一路径>`，将 .runtime/config 和 download 原位迁到 keep-config 和 keep-download。出现同名冲突保留双方，不创建新机器身份或改写任务档案。
+
+升级用新包重复 preview/install，安装 home 的目录迁移由安装事务完成，配置和旧完整包保留。中断先用本次固定包的 core 执行 install-recover --home，回退用 install-rollback --home。目标 core 或 launcher 缺少 keep-config 支持时拒绝回退。安装不迁移或回滚档案、不修改 PATH、旧 Forge、共享 Skill 或凭据。用户编辑过的受管文件不覆盖。
 
 任务状态唯一保存在私有workspace的 doc/5_project_knowledgebase/bridgepilot/bridgepilot.sqlite3。用户只使用status；CLI生成固定“序号／项目／任务／阶段／进展／阻点”，Skill原样展示。查询零写入，不扫描聊天或补登记。内部JSON是请求和证据编码，不是第二份状态库。旧JSON先storage-preview，只在明确迁移授权后storage-migrate --expected --source；中断storage-recover。迁移保留原字节备份及退役哨兵，拒绝旧reader回退，不恢复任务或heartbeat。
 
@@ -58,17 +62,27 @@ BP 主产品从 1.0.0 起独立编号，bp versions 展示 BP、BF 来源引用�
 
 所有档案命令显式带 --workspace。status 给当前 revision，需 CAS 的写入使用 --expected；结构化正文通过 JSON 文件 --input 传递，不手改档案。运行与核对沿 [BP Skill](source/orchestrator/skills/bridgepilot/SKILL.md)。
 "#.as_bytes();
+const LEGACY_CONFIG: &str = ".runtime/config";
+const CAPABILITY: &str = "bp-runtime-keep-prefix-v1";
+
+// Keep the old pointer visible to its launcher until installation commits.
+fn config_root(home: &Path) -> &'static str {
+    if home.join(LEGACY_CONFIG).is_dir() { LEGACY_CONFIG } else { CONFIG }
+}
 fn config(home: &Path) -> PathBuf {
-    home.join(".runtime/config/bridgepilot-installation.json")
+    home.join(config_root(home)).join("bridgepilot-installation.json")
 }
 fn journal(home: &Path) -> PathBuf {
     home.join(".runtime/bridgepilot-install/journal.json")
 }
 fn workspace_config(home: &Path) -> PathBuf {
-    home.join(".runtime/config/bridgepilot.json")
+    home.join(config_root(home)).join("bridgepilot.json")
 }
 fn home_claim(home: &Path) -> PathBuf {
-    home.join(".runtime/config/bridgepilot-home.json")
+    home.join(config_root(home)).join("bridgepilot-home.json")
+}
+pub(crate) fn skill_config(home: &Path) -> PathBuf {
+    home.join(config_root(home)).join("bridgepilot-user-skill.json")
 }
 fn claim(home: &Path) -> Result<Option<String>> {
     if !home_claim(home).exists() {
@@ -177,6 +191,10 @@ struct Journal {
     changes: Vec<Change>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     retirements: std::collections::BTreeMap<String, Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    runtime_moves: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    runtime_ids: Vec<(u64, u64)>,
 }
 
 fn bytes(path: &Path) -> Result<Vec<u8>> {
@@ -187,7 +205,7 @@ fn bytes(path: &Path) -> Result<Vec<u8>> {
     }
     fs::read(path).map_err(|e| e.to_string())
 }
-fn digest_file(path: &Path) -> Result<String> {
+pub(crate) fn digest_file(path: &Path) -> Result<String> {
     Ok(digest(&bytes(path)?))
 }
 fn matches_bytes(path: &Path, expected: Option<&[u8]>) -> Result<bool> {
@@ -217,7 +235,7 @@ fn owned_target(root: &Path, name: &str) -> Result<PathBuf> {
     ordinary(&path)?;
     Ok(path)
 }
-fn probe(exe: &Path, args: &[String]) -> Result<Value> {
+pub(crate) fn probe(exe: &Path, args: &[String]) -> Result<Value> {
     ordinary(exe)?;
     let mut q = ProcessRequest::new(
         exe.as_os_str(),
@@ -336,6 +354,15 @@ pub(crate) fn assets() -> Vec<(
         ),
     ]
 }
+fn check_layout_support(core: &Value, launcher: &Value) -> Result<()> {
+    if !core["capabilities"].as_array().is_some_and(|caps| caps.iter().any(|c| c == CAPABILITY))
+        || launcher["runtime_layout"] != CAPABILITY
+    {
+        return Err("candidate core and launcher must both support keep-config; legacy rollback is unsafe".into());
+    }
+    Ok(())
+}
+
 pub fn bundle(output: &Path, core: &Path, launcher: &Path) -> Result<Value> {
     ordinary(output)?;
     if !output.is_absolute() || output.exists() {
@@ -343,6 +370,7 @@ pub fn bundle(output: &Path, core: &Path, launcher: &Path) -> Result<Value> {
     }
     let status = probe(core, &["self-test".into()])?;
     let protocol = probe(launcher, &["--launcher-self-test".into()])?;
+    check_layout_support(&status, &protocol)?;
     let version = status["version"]
         .as_str()
         .ok_or("core version missing")?
@@ -480,7 +508,7 @@ fn recheck_reuse(root: &Path, home: &Path, p: &Package, old: &Installation,
     skill_binding: Option<&[u8]>, launcher_claim: &Option<String>) -> Result<()> {
     if read_old(home)?.as_ref() != Some(old) || journal(home).exists()
         || home.join(".runtime/bridgepilot-skill/journal.json").exists()
-        || !matches_bytes(&home.join(".runtime/config/bridgepilot-user-skill.json"), skill_binding)?
+        || !matches_bytes(&skill_config(home), skill_binding)?
         || &claim(home)? != launcher_claim || !equivalent_installation(root, home, p, old)? {
         return Err("installation changed during reuse validation".into());
     }
@@ -543,18 +571,19 @@ fn package(root: &Path) -> Result<Package> {
     if actual_components != p.components {
         return Err("portable component versions differ from actual program".into());
     }
-    if probe(
+    let launcher = probe(
         &root.join("payload/bp-launcher.exe"),
         &["--launcher-self-test".into()],
-    )?["launcher_protocol"]
-        != p.launcher_protocol
-    {
+    )?;
+    check_layout_support(&status, &launcher)?;
+    if launcher["launcher_protocol"] != p.launcher_protocol {
         return Err("incompatible portable launcher".into());
     }
     Ok(p)
 }
 pub fn inspect(home: &Path) -> Result<Installation> {
     ordinary(home)?;
+    runtime_moves(home)?;
     let installation: Installation = read_json(&config(home))?;
     if !matches!(installation.schema, 1 | 2) || installation.product != "BridgePilot" {
         return Err("invalid installed-home identity".into());
@@ -658,7 +687,9 @@ fn install_inner(
         );
     }
     let p = package(package_root)?;
-    let skill_marker = home.join(".runtime/config/bridgepilot-user-skill.json");
+    let moves = runtime_moves(home)?;
+    let moves_identity = runtime_fingerprint(home, &moves)?;
+    let skill_marker = skill_config(home);
     let skill_binding = if skill_marker.exists() {
         Some(bytes(&skill_marker)?)
     } else {
@@ -675,11 +706,7 @@ fn install_inner(
         workspace.as_deref(),
     )?;
     let core = &p.assets[0];
-    if rollback
-        && home
-            .join(".runtime/config/bridgepilot-user-skill.json")
-            .exists()
-    {
+    if rollback && skill_marker.exists() {
         let candidate = probe(
             &package_root.join("payload/bp-core.exe"),
             &["self-test".into()],
@@ -747,9 +774,10 @@ fn install_inner(
                 fs::create_dir_all(home.join(".runtime/bridgepilot-install/locks")).map_err(|e| e.to_string())?;
                 let _lock = FileLock::acquire(&home.join(".runtime/bridgepilot-install/locks/writer.lock"))?;
                 recheck_reuse(package_root, home, &p, previous, skill_binding.as_deref(), &claimed_launcher)?;
-                return Ok(json!({"status":"installation_current","mode":"reused","home":home,"version":previous.current.version,"components":previous.current.components,"installation":previous,"writes":false}));
+                migrate_reviewed_runtime(home, &moves, &moves_identity)?;
+                return Ok(json!({"status":"installation_current","mode":if moves.is_empty() {"reused"} else {"runtime_migrated"},"home":home,"version":previous.current.version,"components":previous.current.components,"installation":previous,"runtime_moves":moves,"writes":!moves.is_empty()}));
             }
-            return Ok(json!({"status":"installation_planned","mode":"reused","home":home,"version":previous.current.version,"components":previous.current.components,"writes":false}));
+            return Ok(json!({"status":"installation_planned","mode":"reused","home":home,"version":previous.current.version,"components":previous.current.components,"runtime_moves":moves,"writes":false}));
         }
     }
     if let Some(old) = &old { validate_transition(old, &current, rollback)?; }
@@ -826,8 +854,9 @@ fn install_inner(
     } else { None };
     let claim_body = serde_json::to_vec_pretty(&json!({"schema":1,"product":"BridgePilot","launcher_sha256":launcher_hash})).map_err(|e| e.to_string())?;
     let update_claim = home_claim(home).exists() && claim(home)?.as_ref() != Some(&launcher_hash);
+    let claim_target = format!("{}/bridgepilot-home.json", config_root(home));
     if update_claim {
-        changes.push(Change { target: ".runtime/config/bridgepilot-home.json".into(), old: Some(bytes(&home_claim(home))?), new_hash: digest(&claim_body) });
+        changes.push(Change { target: claim_target.clone(), old: Some(bytes(&home_claim(home))?), new_hash: digest(&claim_body) });
     }
     let previous = old.as_ref().and_then(|i| {
         if i.current == current {
@@ -846,7 +875,7 @@ fn install_inner(
     };
     if preview {
         return Ok(
-            json!({"status":"installation_planned","home":home,"version":p.version,"components":p.components,"package_schema":p.schema,"workspace":workspace,"writes":false,"legacy_forge_unchanged":true}),
+            json!({"status":"installation_planned","home":home,"version":p.version,"components":p.components,"package_schema":p.schema,"workspace":workspace,"runtime_moves":moves,"writes":false,"legacy_forge_unchanged":true}),
         );
     }
     if let Some(path) = &workspace {
@@ -859,6 +888,8 @@ fn install_inner(
         .map_err(|e| e.to_string())?;
     let _lock = FileLock::acquire(&home.join(".runtime/bridgepilot-install/locks/writer.lock"))?;
     if read_old(home)? != old
+        || runtime_moves(home)? != moves
+        || runtime_fingerprint(home, &moves)? != moves_identity
         || journal(home).exists()
         || !matches_bytes(&skill_marker, skill_binding.as_deref())?
         || home
@@ -891,7 +922,7 @@ fn install_inner(
             let body = serde_json::to_vec(&json!({"schema":1,"workspace":path}))
                 .map_err(|e| e.to_string())?;
             changes.push(Change {
-                target: ".runtime/config/bridgepilot.json".into(),
+                target: format!("{}/bridgepilot.json", config_root(home)),
                 old: None,
                 new_hash: digest(&body),
             });
@@ -904,6 +935,9 @@ fn install_inner(
         new: new.clone(),
         changes,
         retirements,
+        runtime_moves: moves.clone(),
+        runtime_ids: moves.iter().map(|(from, _)| runtime_directory_id(home, from))
+            .collect::<Result<Vec<_>>>()?,
     };
     persistence::atomic_write_json(&journal(home), &transaction).map_err(|e| e.to_string())?;
     let result = (|| -> Result<()> {
@@ -937,7 +971,7 @@ fn install_inner(
             apply_change(home, change, body)?;
         }
         if update_claim {
-            let change = transaction.changes.iter().find(|c| c.target == ".runtime/config/bridgepilot-home.json").ok_or("home claim change missing")?;
+            let change = transaction.changes.iter().find(|c| c.target == claim_target).ok_or("home claim change missing")?;
             apply_change(home, change, &claim_body)?;
         }
         for asset in p.assets.iter().skip(2) {
@@ -981,7 +1015,11 @@ fn install_inner(
             if !matches_bytes(&path,Some(original))? {return Err("legacy update source changed during install; preserve journal".into());}
             fs::remove_file(path).map_err(|e|e.to_string())?;
         }
+        if runtime_moves(home)? != moves {
+            return Err("runtime layout changed during installation".into());
+        }
         persistence::atomic_write_json(&config(home), &new).map_err(|e| e.to_string())?;
+        finish_runtime_moves(home, &transaction)?;
         fs::remove_file(journal(home)).map_err(|e| e.to_string())?;
         Ok(())
     })();
@@ -991,9 +1029,35 @@ fn install_inner(
         ));
     }
     Ok(
-            json!({"status":"installation_current","home":home,"version":p.version,"components":p.components,"package_schema":p.schema,"launcher":home.join(".build/bridgepilot/bin/bp.exe"),"workspace":workspace,"archive_migrated":false,"legacy_forge_unchanged":true}),
+            json!({"status":"installation_current","home":home,"version":p.version,"components":p.components,"package_schema":p.schema,"launcher":home.join(".build/bridgepilot/bin/bp.exe"),"workspace":workspace,"runtime_moves":moves,"archive_migrated":false,"legacy_forge_unchanged":true}),
     )
 }
+fn finish_runtime_moves(home: &Path, j: &Journal) -> Result<()> {
+    if j.runtime_moves.is_empty() {
+        return Ok(());
+    }
+    let pending = runtime_moves(home)?;
+    if pending.iter().any(|entry| !j.runtime_moves.contains(entry)) {
+        return Err("unexpected legacy paths during install recovery; preserve journal".into());
+    }
+    if j.runtime_ids.len() != j.runtime_moves.len() {
+        return Err("missing runtime directory identities; preserve journal".into());
+    }
+    for ((from, to), id) in j.runtime_moves.iter().zip(&j.runtime_ids) {
+        if !matches!((from.as_str(), to.as_str()),
+            (LEGACY_CONFIG, CONFIG) | (".runtime/download", bridgeforge_core::artifact_paths::DOWNLOAD))
+            || (!home.join(from).is_dir() && !home.join(to).is_dir())
+        {
+            return Err("runtime migration evidence missing; preserve journal".into());
+        }
+        let current = if home.join(from).is_dir() { from } else { to };
+        if runtime_directory_id(home, current)? != *id {
+            return Err(format!("runtime directory replaced: {current}; preserve journal"));
+        }
+    }
+    migrate_reviewed_runtime(home, &pending, &runtime_fingerprint(home, &pending)?)
+}
+
 pub fn recover(home: &Path) -> Result<Value> {
     ordinary(home)?;
     if !journal(home).exists() {
@@ -1001,6 +1065,7 @@ pub fn recover(home: &Path) -> Result<Value> {
     }
     let _lock = FileLock::acquire(&home.join(".runtime/bridgepilot-install/locks/writer.lock"))?;
     let j: Journal = read_json(&journal(home))?;
+    runtime_moves(home)?;
     if !matches!(j.schema, 1 | 2) || (j.schema==1 && !j.retirements.is_empty()) {
         return Err("unsupported installation journal".into());
     }
@@ -1021,11 +1086,17 @@ pub fn recover(home: &Path) -> Result<Value> {
             if owned_target(home,relative)?.exists() {return Err("retired update source reappeared; preserve journal".into());}
         }
         for change in &j.changes {
-            if digest_file(&owned_target(home, &change.target)?)? != change.new_hash {
+            let target = if !j.runtime_moves.is_empty() && config_root(home) == CONFIG {
+                change.target.replacen(".runtime/config/", ".runtime/keep-config/", 1)
+            } else {
+                change.target.clone()
+            };
+            if digest_file(&owned_target(home, &target)?)? != change.new_hash {
                 return Err("committed installation asset changed; preserve for review".into());
             }
         }
         inspect(home)?;
+        finish_runtime_moves(home, &j)?;
         fs::remove_file(journal(home)).map_err(|e| e.to_string())?;
         return Ok(
             json!({"status":"installation_commit_recovered","version":j.new.current.version}),
@@ -1092,7 +1163,6 @@ pub fn rollback(home: &Path) -> Result<Value> {
         return Err("prior installed runtime changed".into());
     }
     let workspace = workspace(home, None)?;
-    reader_check(&executable, workspace.as_deref())?;
     if let Some(workspace) = workspace {
         if Store::open(&workspace)?
             .read()?
@@ -1112,7 +1182,7 @@ pub fn launch() -> Result<i32> {
     if args == ["--launcher-self-test"] {
         println!(
             "{}",
-            json!({"program":"bridgepilot-launcher","launcher_protocol":2,"installation_schemas":[1,2]})
+            json!({"program":"bridgepilot-launcher","launcher_protocol":2,"installation_schemas":[1,2],"runtime_layout":CAPABILITY})
         );
         return Ok(0);
     }
@@ -1124,6 +1194,12 @@ pub fn launch() -> Result<i32> {
         .and_then(Path::parent)
         .ok_or("stable launcher must reside at <home>/.build/bridgepilot/bin/bp.exe")?;
     if journal(home).exists() {
+        if args.first().is_some_and(|command| {
+            command.ends_with("-preview") || command.ends_with("-status")
+                || matches!(command.as_str(), "status" | "project-list" | "help" | "versions" | "self-test")
+        }) {
+            return Err("pending installation; run install-recover with the candidate core before read-only queries".into());
+        }
         recover(home)?;
     }
     let installation = inspect(home)?;

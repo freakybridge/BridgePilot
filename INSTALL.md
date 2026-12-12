@@ -4,7 +4,7 @@
 
 项目安装／升级同时交付可用的原生发布入口。首次缺入口时，主对话依据项目 INSTALL、原生版本文件、已有构建命令、实际推送目标及明确产物范围整理安装规则；同一 `project-sync` 事务登记到根 Cargo metadata，并把复用公共 CLI 的 Rust 驱动部署到 `.build/project-release/bin/`。原生业务版本仍只在原文件维护。规则、程序、来源或目标不完整时，安装明确报告未就绪；不等到 release 才补安装，也不覆盖已有自定义入口。
 
-发布仍只使用 `$git-sync release`。GitHub 和明确声明实例的 GitLab 共用现有协调流程；GitLab 使用项目 Generic Package 与 Release 资产链接，并核对固定提交、文件大小和摘要。API 认证采用作用域匹配的 `GITLAB_ORIGIN` / `GITLAB_TOKEN`，或项目被忽略的 `.runtime/config/bridgeforge-gitlab-auth.json`（仅 `origin`、`token` 两字段）。令牌不能进入 Git、命令参数或发布收据。安装不创建令牌、启动业务或执行真实发布来探测权限；API 不可用时保留现场并报告。
+发布仍只使用 `$git-sync release`。GitHub 和明确声明实例的 GitLab 共用现有协调流程；GitLab 使用项目 Generic Package 与 Release 资产链接，并核对固定提交、文件大小和摘要。API 认证采用作用域匹配的 `GITLAB_ORIGIN` / `GITLAB_TOKEN`，或项目被忽略的 `.runtime/keep-config/bridgeforge-gitlab-auth.json`（仅 `origin`、`token` 两字段）。令牌不能进入 Git、命令参数或发布收据。安装不创建令牌、启动业务或执行真实发布来探测权限；API 不可用时保留现场并报告。
 
 批次只准备一次公共产物，各项目复用；无变化不编译、不重复改写。发布阶段复用仍匹配的原生产物和固定提交，未知上传先核销再接续，不盲目重复写入。源码归档按项目显式规则选择，保留现有目录和启动方式，不表示提供独立安装包或已验证新机运行。
 
@@ -37,7 +37,7 @@ Cargo 引导可能产生增量构建及缓存写入，只用于已授权维护�
 身份时不冒充正式产物复用；首次准备可能仍需隔离构建，实际耗时以执行结果为准。
 当前产品源可以生成新的候选投影；已有受管镜像与当前产品源不一致时，只读 `--check` 阻断，明确授权的准备入口可在同一恢复事务中修复已声明的镜像，不改写产品源。未知旧文件、归属不明及准备期间的并发变化继续保留并阻断。单独 `manifest` 不得在新工具尚未就绪时切换运行入口。
 
-项目目录遵守三目录合同：工厂生成工具及编译缓存放在 `.build/bridgeforge/`，消费项目的已安装公共工具放在 `.deps/bridgeforge/bin/`；用户级 `$env:USERPROFILE/.codex/bin/` 属于独立安装作用域，保持不变。项目本机配置、下载和测试结果分别使用 `.runtime/config/`、`.runtime/download/`、`.runtime/tests/<任务>/`。三个根全部由项目 `.gitignore` 忽略，受版本管理的配置继续留在原所有权位置。
+项目目录遵守三目录合同：工厂生成工具及编译缓存放在 `.build/bridgeforge/`，消费项目的已安装公共工具放在 `.deps/bridgeforge/bin/`；用户级 `$env:USERPROFILE/.codex/bin/` 属于独立安装作用域，保持不变。项目本机配置、下载和测试结果分别使用 `.runtime/keep-config/`、`.runtime/keep-download/`、`.runtime/tests/<任务>/`。三个根全部由项目 `.gitignore` 忽略，受版本管理的配置继续留在原所有权位置。
 
 只读诊断使用已支持 `factory-runtime-prepare-v1` 的工具：
 
@@ -85,7 +85,7 @@ BP 源码在 `source/orchestrator/`，按 tasks、storage、execution、transfer
 | 正式开发仓库 | 根目录包含 `.git`、`Cargo.toml`、`source/forge/` 与 `source/orchestrator/`，保存人工开发及未提交改动；两子系统共用同一个 Git 仓库和锁定 workspace，不放入任何项目的 `.runtime/`、`.deps/` 或 `.build/` |
 | 源码更新脚本的独立检出目录 | 默认为 `~/.bridgepilot-source`，用于获取官方干净 `main` 并构建安装包；不是有本地开发改动时的自动更新入口 |
 | 安装 home | 已安装程序、BP 私有 Skill 投影和本机安装配置；从用户级 Skill 的 `bridgepilot-local.json` 解析，不以开发仓库路径替代 |
-| 私人档案工作区 | 从 home 的 `.runtime/config/bridgepilot.json` 解析，保存 SQLite、项目绑定和任务档案；与产品源码及安装 home 分离 |
+| 私人档案工作区 | 从 home 的 `.runtime/keep-config/bridgepilot.json` 解析，保存 SQLite、项目绑定和任务档案；与产品源码及安装 home 分离 |
 
 开始源码开发先核对当前真实 Git 根、origin 和两子系统源码路径。聊天的工作目录、某个 `source/` 目录或便携安装 home 本身均不足以证明是完整开发仓库。临时下载和测试副本不得直接登记为正式项目路径，也不得持续在其中开发。
 
@@ -129,7 +129,17 @@ Windows 源码构建需要 Git、Rust 1.88 或更高版本及其 Windows C++ 构
 
 ### 批量清理下游入口
 
-单项目 `$cleanup` 使用当前项目受管工具的 `explicit-cleanup-v1` 能力：固定保留配置、下载和依赖，依据当前原生构建、启动及发布文件核对成品，用重复 `--keep` 指定精确保留项、重复 `--evidence` 固定依据，再以 `--products-reviewed` 执行；`--dry-run` 零写入。运行必需但仍位于 `.runtime/` 的依赖同样显式保留。工厂自动保护自身三工具及收据，原生发布驱动和收据由其所属实现保护。旧项目旁文件不恢复；完整调用规则见项目 [cleanup Skill](.codex/skills/cleanup/SKILL.md)。
+单项目 `$cleanup` 须用具备 `runtime-keep-prefix-v1` 的受管工具。`.runtime/` 仅保留第一层以 `keep-` 开头的文件及完整目录，其他运行产物全部纳入清理。例外由用户决定，嵌套前缀不生效。`.deps/` 不清理。`.build/` 仍按原生证据和精确成品清单保护，工厂自身三工具、发布驱动及收据自动保护。预览零写入，完整调用见 [cleanup Skill](.codex/skills/cleanup/SKILL.md)。
+
+### 旧版运行目录升级
+
+迁移前保留原版本 core 和安装包。若旧工作区尚有运行中或 Unknown 任务，用旧 core 核查实际运行情况，必要时使用 `run-reconcile --workspace <工作区> --run <编号> --codex <可执行路径>`。若旧档案迁移中断，先用原版本 `storage-recover --workspace <工作区> --source <授权依据>` 恢复。确认无在途任务后停用旧进程，再执行新版预览。迁移后不再用旧 core 访问工作区。
+
+配置和下载分别从 `.runtime/config/`、`.runtime/download/` 原位改名为 `.runtime/keep-config/`、`.runtime/keep-download/`。先停止旧版写入和清理，核对项目自有配置路径及下载引用，保留可验证的备份。新旧目录并存、路径是链接或目标冲突时停止，核清内容后再操作。不得使用旧清理器处理已迁移目录。
+
+- 下游项目由受管 project-sync 计划列出 `runtime_moves`，复核风险及项目自有引用后按原流程应用，工具安装核验成功后才改名。不对 BP 工厂运行下游同步。
+- BP 源码仓先按上文准备新版工厂工具，使用本仓库锁定构建的 `.build/bridgepilot/cargo/release/bp.exe`。旧私人档案工作区使用新版 BP 核心。对每个目标先执行 `runtime-preview --root <绝对路径>`，核对后执行 `runtime-migrate --root <绝对路径>`，再预览应无待迁移项。不要重新初始化已有档案。
+- 已安装的 home 先迁移绑定的工作区，再按安装预览及安装流程更新 home，不单独改名。回退时停用清理，核对旧路径空缺、目录身份及备份后，成对恢复目录名与匹配的工具版本。用户自行命名的其他保留资料仍须保护。
 
 BP 0.12.0 起，便携包新增 `payload/bridgepilot-cleanup-skill.md`，固定资产共十三项。程序和 `skill-install` 同时管理 `bridgepilot`、`bridgeforge-update`、`bridgepilot-cleanup` 三个私有入口；已有安装原位补齐，回退程序必须支持已安装的清理入口。新入口的安装、恢复、来源摘要及用户编辑保护与已有入口使用同一事务，不进入 Forge 共享分发。
 
@@ -144,7 +154,7 @@ BP 0.12.0 起，便携包新增 `payload/bridgepilot-cleanup-skill.md`，固定�
 下列流程由 Codex 执行。GitHub 登录、平台要求的权限确认仍由本人完成；账号登录不能从旧电脑复制。程序从公开产品仓库取得，个人档案只从用户明确指定的私有库读取。
 
 1. **准备构建环境。** Windows x64 需要 Rust 1.88 或更高版本、Cargo 和 Windows C++ 构建工具。可从官方 GitHub Release 页面下载源码，或使用 GitHub API 返回的源码下载地址。首次下载和编译可以在安装 BP、GitHub CLI 及用户级 Skill 之前进行。
-2. **选择目录并保护已有数据。** 默认 home 为本机 `Documents/Codex/BridgePilot`，私有工作区为同级 `BridgePilotWorkspace`，均使用实际绝对路径。存在安装或档案时先读取已有配置、安装状态与同步记录；不重置、不换空目录掩盖冲突，不覆盖用户修改。不使用或复制旧机机器身份。下载暂存固定放在工作区 `.runtime/download/bridgepilot/<release-id>/`；首次安装的 home 保持为空，不能先把下载文件堆到 home 导致归属检查失败。
+2. **选择目录并保护已有数据。** 默认 home 为本机 `Documents/Codex/BridgePilot`，私有工作区为同级 `BridgePilotWorkspace`，均使用实际绝对路径。存在安装或档案时先读取已有配置、安装状态与同步记录；不重置、不换空目录掩盖冲突，不覆盖用户修改。不使用或复制旧机机器身份。下载暂存固定放在工作区 `.runtime/keep-download/bridgepilot/<release-id>/`；首次安装的 home 保持为空，不能先把下载文件堆到 home 导致归属检查失败。
 3. **固定发布身份。** 从官方仓库 `freakybridge/BridgePilot` 选择非 draft、非 prerelease 的正式 Release，记录发布 id、标签和标签对应的提交。通过系统 HTTPS 客户端或已安装的 `gh` 获取该版本的源码，自动化下载使用固定提交的源码归档地址。解压到独立目录，核对根 `VERSION` 与标签 `bp-v<版本>` 一致。
 4. **从该版本生成安装包。** 按“从标签源码构建 BP”在解压目录编译并核对版本，再按“独立安装、升级与回退”用同一次编译的 core 和 launcher 生成本地便携包。将该包用于后续预览和安装。恢复历史预编译版本时，沿用对应标签 INSTALL.md 的附件校验和组装步骤。
 5. **安装、准备依赖并恢复。** 对新工作区调用 core `init`，先 `install-preview --bundle <已核验包> --home <home> --workspace <工作区>`，通过后执行 `install`；这两步无需 Git／gh，也不接管其他机器。用稳定 launcher `environment-check --context <home>` 检查；需要时经明确授权执行 `environment-install --home <home> --scope user --source <来源>`，安装日志和 Unknown 意图固定在 home，不允许换目录重发。只安装 Git.Git／GitHub.cli，不脚本化登录或提权。用户级不受支持时报告，只有用户明确授权才可 machine scope；成功但 PATH未刷新时先核实再检查，不重复安装。winget缺失时报告系统依赖，不猜第三方下载入口。首次配置只确认一次本人私有库，验证后 `sync-configure`；已有库用 `sync-download`，必须读回私有属性、完整历史与准确远端提交。全新空库按已确认初始化授权 enrol／upload，已有控制权不覆盖。已有工作区沿原配置，pending／分叉／活跃／Unknown先核销。最后核对 install-status、self-test和status；中断用 install-recover，不手改记录。
@@ -170,7 +180,7 @@ $bpWorkspace = Join-Path $env:USERPROFILE 'Documents/Codex/BridgePilotWorkspace'
 & .build/bridgepilot/cargo/release/bp.exe status --workspace $bpWorkspace
 ```
 
-产品或安装目录的 `.runtime/config/bridgepilot.json` 仅记录本机工作区位置；档案工作区的 `.runtime/config/bridgepilot-machine.json` 记录本机身份。任务、稳定序号、执行事件、修订历史及本机传输待办保存在 `<工作区>/doc/5_project_knowledgebase/bridgepilot/bridgepilot.sqlite3`。SQLite 是唯一在线任务状态库，内部 JSON 参数和证据载荷不构成第二套任务档案。不得手工编辑，也不能只备份 `.runtime/`。个人档案不进入产品仓库、分发清单或原生 Memory。
+产品或安装目录的 `.runtime/keep-config/bridgepilot.json` 仅记录本机工作区位置；档案工作区的 `.runtime/keep-config/bridgepilot-machine.json` 记录本机身份。任务、稳定序号、执行事件、修订历史及本机传输待办保存在 `<工作区>/doc/5_project_knowledgebase/bridgepilot/bridgepilot.sqlite3`。SQLite 是唯一在线任务状态库，内部 JSON 参数和证据载荷不构成第二套任务档案。不得手工编辑，也不能只备份 `.runtime/`。个人档案不进入产品仓库、分发清单或原生 Memory。
 
 用户查询只需 `$bridgepilot status`，Skill 根据本机绑定调用 CLI，原样展示其生成的“序号／项目／任务／阶段／进展／阻点”。任务由执行入口登记，序号不随排序变化；查询本身不补登记、不刷新聊天、不创建库或迁移。
 
@@ -180,7 +190,7 @@ $bpWorkspace = Join-Path $env:USERPROFILE 'Documents/Codex/BridgePilotWorkspace'
 
 ### 私有档案同步
 
-1. 每机准备 Git、GitHub CLI（`gh auth status`）和 Codex 登录；不复制凭据。sync-configure 的输入为 `{"repository":"<已授权 owner/repository>","branch":"main","source":"<真实用户授权来源>"}`，配置只在本机 `.runtime/config/bridgepilot-sync.json`。用户本次选择的独立私有库是 `freakybridge/BridgePilotData`；示例不是其他用户的默认值。
+1. 每机准备 Git、GitHub CLI（`gh auth status`）和 Codex 登录；不复制凭据。sync-configure 的输入为 `{"repository":"<已授权 owner/repository>","branch":"main","source":"<真实用户授权来源>"}`，配置只在本机 `.runtime/keep-config/bridgepilot-sync.json`。用户本次选择的独立私有库是 `freakybridge/BridgePilotData`；示例不是其他用户的默认值。
 2. 当前控制机首次用 status 的 revision 调用 `sync-enrol --expected <revision> --source <来源>`，加入可验证的控制权。旧程序不支持 custody，因此启用前确保新程序已就绪；此操作不自动启动任务或恢复心跳。
 3. 每个空闲批次边界 `sync-upload --workspace <工作区>`，只上传经过完整性校验的单一 SQLite 一致快照，包含共享任务、事件与完整逻辑历史；快照显式排除 `local_records` 本机传输待办、配置、日志、源码、原生会话和 Memory。首次转换远端可验证旧 JSON 祖先后切换为 SQLite；新客户端不从旧远端自动迁移。每次抓取／发布都读回准确 GitHub 私有属性；归档图和 Git 图分别校验，不自动合并分叉。活跃／Unknown Run 先处理，不持有数据库写事务等待网络。未知 push 的候选快照及 outbox 位于在线库的本机表，清理运行缓存后仍可核销。
 4. 新机空工作区 init、sync-configure 后 `sync-download`，导入仍只可观察；旧机器身份不复制，不从同名仓库推导执行权。待交接完成才能写任务。pending 状态先 `sync-reconcile`，只读查询实际远端，不重发未知 push。远端仍为原预期头、确认需要放弃旧发布时，`sync-fence-pending --source <明确来源>` 以兄弟 Git 提交建立栅栏；首次同步的空远端也支持。它不会重发旧候选，放弃 accept 不激活新 owner，迟到旧 push 先赢时仍核销真实结果。原机取消尚未确认的释放也可用 `sync-cancel-pending`；禁止删除 pending 或回退 HEAD。
