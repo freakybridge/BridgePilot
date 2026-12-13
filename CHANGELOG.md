@@ -1,14 +1,18 @@
 # Changelog
 
-## [BP 8.0.0] - 未发布
+## [BP 8.0.0.8000] - 2026-12-14
+
+BP 从 `7.0.0.7000` 升至 `8.0.0.8000`，随版提供的 BF 源码从 `24.1.0` 升至 `25.0.0`。两个产品都移除了旧命令入口。升级前请先处理在途任务，按 [INSTALL.md](INSTALL.md) 备份旧环境并重新安装。GitHub 提供标签源码，本次不附带预编译程序。
 
 - BP 保留 `$bridgepilot-update` 和 `$bridgepilot-release`。使用个人仓库地址清单，按本机候选、真实 Git 根、仓库身份及实际推送端点匹配。固定批次后逐仓复核。升级和发布分别授权。
 - 退役 orchestrator 六包、旧启动程序、任务调度、对话接管、SQLite 档案、换机同步、批量普通同步和清理。新增 `bridgepilot-maintenance 0.1.0`，只负责选仓和私有 Skill 安装。BP 自身发布使用项目原生流程，取消发布准备命令。
 - BP 与 BF 共用 `bridge-utility 0.1.0`。根 VERSION 和组件版本独立维护。旧数据不自动迁移或删除。首次安装和恢复见 [INSTALL.md](INSTALL.md#bp-批量维护)。
 
-## [25.0.0] - Forge 未发布
+退役的 BP 包包括 `bridgepilot-orchestrator 0.21.0`、`bridgepilot-execution 0.2.1`、`bridgepilot-install 0.13.0`、`bridgepilot-storage 0.1.2`、`bridgepilot-tasks 0.1.1` 和 `bridgepilot-transfer 0.1.1`。
 
-- BF 由原八包合为 `bridgeforge`。四个程序分别负责安装升级、写入保护、清理和可选的用户级原生 Memory 共享。锁定依赖，最低 Rust 1.88。旧程序和脚本接口退役。
+## [25.0.0] - 随 BP 8.0.0.8000 分发
+
+- BF 由原八包合为 `bridgeforge 25.0.0`。四个程序分别负责安装升级、写入保护、清理和可选的用户级原生 Memory 共享。锁定依赖，最低 Rust 1.88。旧程序和脚本接口退役。
 - 单一清单管理公共模板、用户偏好和已知退役目标。统一预览、指纹、备份、回滚与复查。下游安装成品，退役已确认归属的旧源码投影。保留项目私有内容。
 - 保留 12 个公开 Skill、2 个内部流程和写前、写后两类项目 Hook。原生计划附修改文件和行数估算，分发约束并入 develop。单项目 autopilot 沿用 GPT-6.3 Astra 持续模式和估算预算，取消独立 Goal 和原生预算硬停止。取消会话启动提醒及重复扫描。
 - 普通 `$git-sync` 默认授权全部正常改动与待推提交，不重复确认、不主动升版。正式发布仍需明确授权。两种模式由同一 Skill 调用原生工具，保留暂存和推送前的敏感检查、版本第四段、部分发布和失败接续。
@@ -16,6 +20,8 @@
 - 修复安装目标已是最新版时漏执行目录迁移的问题。显式选择 `--migrate-runtime` 后，即使没有文件变更，安装器也会按预览指纹迁移目录，失败时回滚。安装和 Memory 恢复副本均禁止覆盖已有的不同内容。
 - 修复新模块目录许可漏检。复制、移动、重命名目录以及 `git init`、`git clone` 指定源码目录时，检查已有的项目许可。连续命令中也会识别前面声明创建的目录。
 - 原生 Memory 由每台电脑单独授权，共享原始字节，保留机器专属内容。支持冲突副本、离线重试和中断恢复。用户可选择 Windows 定时运行。
+
+原有的 `bridgeforge-cli 24.1.0`、`bridgeforge-core 12.1.0`、`bridgeforge-skeleton 0.11.0`、`bridgeforge-checks 0.3.1`、`bridgeforge-workflow 0.20.0`、`bridgeforge-factory 0.16.0`、`bridgeforge-hook 18.0.0` 和 `bridgeforge-memory 0.2.1` 不再单独分包。
 
 ## [BP 7.0.0]
 
