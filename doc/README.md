@@ -4,6 +4,8 @@ delivery_layout: flat
 
 # BridgePilot Documents
 
+- [BP 与 BF 整体重构](1_delivery/bp-bf-refactor/requirements_2026-12-13_architecture.md)（3,000 行硬上限已满足，本地验证完成，待试用）。[安装与恢复](../INSTALL.md) · [源码与程序入口](0_architecture/design/source-workspace.md)
+
 - [普通同步授权与运行目录保留规则](1_delivery/runtime-keep/requirements_2026-12-13_sync-cleanup.md)
 
 - [GPT-6.3 Astra 协作规则审计与改造](1_delivery/astra-adaptation/requirements_2026-12-12_astra.md)（含持续模式、预算预估、接口核对和 30 个对照场景）。
@@ -88,7 +90,7 @@ delivery_layout: flat
 
 - 已验收：[旧工具目录保留与 StratusAgent 骨架升级](0_architecture/design/codex-project-sync.md#用户验收旧工具目录保留与-stratusagent-升级2026-10-31)（core 10.0.1、workflow 0.9.1；8 项检查 184 个用例及独立退役 1 项通过，真实 StratusAgent 9.0.0→13.0.0，151 项现有改动、15 个保护文件和项目专区原样保留；公共工具自检及独立复核通过，已授权 Forge release。项目自有 Hook 业务运行未验证）。
 
-- 进行中：[BridgePilot 产品演进与跨项目总管开发计划](1_delivery/bridgepilot-evolution/plan_2026-10-30_bridgepilot-evolution.md)（TODO-050；第八阶段统一Skill已于2026-11-01验收，历史发布尝试及边界保留原章节；第九阶段工程结果、B实际切换与未验证项见15.18，整体需求尚未关闭）。
+- [旧版跨项目总管开发计划](1_delivery/bridgepilot-evolution/plan_2026-10-30_bridgepilot-evolution.md)（TODO-050 历史记录，BP 8 已取消项目管理与调度）。
 
 - 已验收：[统一产品清单与安装管理边界](0_architecture/design/codex-project-sync.md#用户验收与发布授权2026-10-30)（三个旧源清单合并至根 bridgeforge-manifest.json；资产历史、忽略内容和退役测试拆分一并验收；受管收口、143 项最终候选测试及最终工具核验通过，已授权 release；真实下游和用户级安装未执行）。
 
@@ -124,7 +126,7 @@ delivery_layout: flat
 
 已验收：[骨架路径迁移后的发布分类](1_delivery/source-workspace-refactor/requirements_2026-10-25_migration-release-classification.md#用户验收2026-10-25)（TODO-034；2026-10-25 用户验收，隔离下游回归及五组必需检查通过，lifecycle 0.1.0→0.1.1 已受管收口；主程序仍为 7.0.0，未提交推送发布，未修改真实下游或用户级安装）。[TODO-035：开发收口失败诊断](1_delivery/source-workspace-refactor/requirements_2026-10-25_migration-release-classification.md#验收核对新增事项-todo-035) 单独登记为待确认，尚未实施。
 
-- [Rust 源码与公共投影结构](0_architecture/design/source-workspace.md)
+- [Rust 工程与程序入口](0_architecture/design/source-workspace.md)
 
 已验收：[源码子包、Skills 与分发结构重构](1_delivery/source-workspace-refactor/requirements_2026-10-24_source-workspace.md#用户验收2026-10-25)（TODO-032；2026-10-25 用户验收 `source/` 九包、版本收口、Skills 迁移、公共投影与 dogfood，以及忽略模板路径调整；未提交推送发布、未修改真实下游。TODO-033 单独跟踪非阻断的 TODO 参考导航旧路径，待确认）。
 
@@ -169,7 +171,7 @@ delivery_layout: flat
 | 历史记录 | [`4_archive/`](4_archive/)；历史材料不作为当前运行合同 |
 | 项目知识 | [`5_project_knowledgebase/`](5_project_knowledgebase/)；项目自有话题与长期资料 |
 | 本工厂当前架构 | [`design-rationale.md`](0_architecture/design/design-rationale.md) 和 [`codex-native-instruction-architecture.md`](0_architecture/design/codex-native-instruction-architecture.md) |
-| 本工厂当前重构 | [`BUG-agents-ia`](2_bugs/BUG-agents-ia/README.md) |
+| 本工厂当前重构 | [BP 与 BF 整体重构](1_delivery/bp-bf-refactor/requirements_2026-12-13_architecture.md) |
 | 本工厂操作手册 | [`INSTALL.md`](../INSTALL.md) 和 [`codex-project-operating-guide.md`](3_reference/codex-project-operating-guide.md) |
 
 本节只维护第一阅读路径；每个事项的详细状态仍由目标文档单独维护。
@@ -209,17 +211,13 @@ delivery_layout: flat
 
 ## 架构
 
-- [BridgePilot 运行协议](0_architecture/design/bridgepilot-runtime-protocol.md)：Rust 核心、私有档案、有限窗口调度、原生交接与项目成员归类、heartbeat、开发发布证据核验及暂停／未知恢复；明确桌面渲染、真实发布和跨机未验收边界。
-
-- [子包开发版本与主程序发布](0_architecture/design/package-version-lifecycle.md)：开发与正式发布的两个基线、规则事实源及新旧衔接。
-
-- [artifact-layout 布局检查合同](0_architecture/design/artifact-layout.md)：公共默认规则、项目差异配置、A 模式、pre-commit 与 git-sync/release 的分工及性能验收；本批实施见公共默认规则增量卡。
-
-- 工厂专属[开发收口清单](0_architecture/design/development-completion.md)：按影响范围分层验证、证据复用与独立可选的发布候选准备；[流程精简验收](1_delivery/git-sync-performance/requirements_2026-10-23_scoped-development.md#用户验收2026-10-23)（TODO-021，2026-10-23 已验收）。
-- 工厂[独立构建产物缓存](0_architecture/design/factory-artifact-cache.md)：编译身份、缓存所有权、有限清理和中断恢复；当前 R04 的结果见交付卡。
-- 设计资料：[`0_architecture/design/`](0_architecture/design/)，包括 [`codex-project-sync.md`](0_architecture/design/codex-project-sync.md)、[`codex-native-instruction-architecture.md`](0_architecture/design/codex-native-instruction-architecture.md)、[`codex-native-memory-sync.md`](0_architecture/design/codex-native-memory-sync.md)、[`user-facing-result-contract.md`](0_architecture/design/user-facing-result-contract.md)、`design-rationale.md` 与上游同步 playbook。
-- 操作参考：[`codex-project-operating-guide.md`](3_reference/codex-project-operating-guide.md)、[项目自有 Rust Hook](3_reference/project-rust-hooks.md) 与主动澄清参考 [`codex-hook-signals.md`](3_reference/codex-hook-signals.md)；自动 Clarify / Focus Hook 已退役。
-- `$bridgeforge-codex` 的运行手册属于产品源码，位于 [`skills/bridgeforge-codex/references/`](../source/forge/templates/skills/bridgeforge-codex/references/)，不纳入 `doc/`。
+- [源码与程序入口](0_architecture/design/source-workspace.md)和[产品职责](0_architecture/design/design-rationale.md)说明 BP、BF 和公共库的边界。
+- [Codex 指令](0_architecture/design/codex-native-instruction-architecture.md)、[项目安装事务](0_architecture/design/codex-project-sync.md)和[Memory 共享](0_architecture/design/codex-native-memory-sync.md)说明各项输入和生效位置。
+- [开发交付](0_architecture/design/development-completion.md)、[版本与发布](0_architecture/design/package-version-lifecycle.md)、[结果说明](0_architecture/design/user-facing-result-contract.md)和[下游文档生命周期](0_architecture/design/downstream-document-lifecycle.md)用于核对开发与验收阶段。
+- [构建与缓存](0_architecture/design/factory-artifact-cache.md)和[三类产物目录](0_architecture/design/artifact-layout.md)说明构建身份和清理范围。
+- [从上游更新](0_architecture/design/sync-from-upstream-playbook.md)与[经验回灌](0_architecture/design/reverse-sync-playbook.md)分别说明两个方向的授权与验证边界。
+- 维护时可查[项目操作指南](3_reference/codex-project-operating-guide.md)、[项目自有 Rust Hook](3_reference/project-rust-hooks.md)、[写入检查](3_reference/codex-hook-signals.md)及[公共维护说明](../source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md)。
+- [旧版 BP 运行协议](0_architecture/design/bridgepilot-runtime-protocol.md)及[旧项目 Memory 设计](0_architecture/design/memory-scoring-design.md)保留历史背景。
 
 ## Delivery topic
 

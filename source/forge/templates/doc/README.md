@@ -64,7 +64,7 @@ delivery_layout: flat # flat | milestone；初始化时确认，已有项目不�
 
 ## 0_architecture/
 
-项目待办使用 `0_architecture/TODO-INDEX.md`；确有获准事项时按 todo 合同创建并登记入口。confirm 正式落盘记账，summary accept 更新状态/收口，查询只读，不支持删除条目。字段与状态合同随受管 Rust 源码分发，可用 `bridgeforge check todo --contract` 查看；初始化不创建空总表。
+项目待办使用 `0_architecture/TODO-INDEX.md`；确有获准事项时按 todo 合同创建并登记入口。confirm 正式落盘记账，summary accept 更新状态/收口，查询只读，不支持删除条目。字段与状态以 `.codex/skills/todo/references/contract.md` 为准，初始化不创建空总表。
 
 <!-- TODO: 列入 PRD / Roadmap / 核心需求文档
 | 文件 | 说明 |
@@ -83,7 +83,7 @@ delivery_layout: flat # flat | milestone；初始化时确认，已有项目不�
 | [`feature_x/`](1_delivery/feature_x/) | flat：中小项目的需求包 |
 | [`M1/feature_x/`](1_delivery/M1/feature_x/) | milestone：按里程碑组织的需求包 |
 
-每个需求包至少包含确认卡 `requirements_*.md`、`plan.md`、`acceptance.md`；正式 debate 放入 `debates/`。`M1/README.md` 只汇总状态和链接，不维护第二套验收勾选。
+按实际需求保留唯一需求记录及必要验证证据，里程碑索引只汇总状态和链接。
 -->
 
 ## 2_bugs/
@@ -99,7 +99,7 @@ delivery_layout: flat # flat | milestone；初始化时确认，已有项目不�
 
 | 文件 | 说明 |
 |---|---|
-| [`codex-hook-signals.md`](3_reference/codex-hook-signals.md) | Agent 原生主动澄清的响应边界、例外和调试方法；自动 Clarify / Focus Hook 已退役 |
+| [`codex-hook-signals.md`](3_reference/codex-hook-signals.md) | 项目写入前保护与写入后编码检查 |
 | [`project-rust-hooks.md`](3_reference/project-rust-hooks.md) | 项目自有 Rust Hook 的源码、注册、锁定构建和事务边界 |
 
 <!-- 外部资料必须记录来源、获取日期和适用范围。 -->

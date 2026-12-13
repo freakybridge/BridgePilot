@@ -5,6 +5,8 @@ validation_status: in_progress
 
 # BridgePilot 运行协议
 
+> 本文仅记录 BP 7 及更早版本的总管协议。BP 8 已移除该功能，当前仅有[批量升级与发布](../../../INSTALL.md#bp-批量维护)。
+
 日期：2026-10-31。需求、授权与分批结果以 [TODO-050 开发计划](../../1_delivery/bridgepilot-evolution/plan_2026-10-30_bridgepilot-evolution.md) 为准。本文区分当前实现与未激活能力，不表示完整 BP 已验收。
 
 ## 1. 代码架构
@@ -85,7 +87,7 @@ Run 保存任务摘要、单调 ordinal、机器、绑定快照、thread/turn、
 
 ## 4. 档案与配置
 
-安装、备份、恢复只在 [INSTALL.md](../../../INSTALL.md#bridgepilot-本地试用与档案恢复) 维护。产品仓库不保存个人档案，本机位置在 `.runtime/config/bridgepilot.json`。
+安装、备份、恢复只在 [INSTALL.md](https://github.com/freakybridge/BridgePilot/blob/e91fe4375bc700789f77a89383887353de8c77b4/INSTALL.md#bridgepilot-本地试用与档案恢复) 维护。产品仓库不保存个人档案，本机位置在 `.runtime/config/bridgepilot.json`。
 
 ```text
 <私有工作区>/doc/5_project_knowledgebase/bridgepilot/

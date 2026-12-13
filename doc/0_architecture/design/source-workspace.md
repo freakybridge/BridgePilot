@@ -1,43 +1,21 @@
-# Rust 源码、公共投影与工厂工具
+# Rust 工程与程序入口
 
-工程 Rust 唯一维护源位于根 workspace 的 `source/forge/`。目录使用简短职责名，Cargo 原生包名仍为 `bridgeforge-*`。`.codex/hooks/` 是由受管生成器产生的公共运行时投影，不作为第二份维护源。
+一个 Cargo workspace 维护三个包。依赖方向为 `bridgepilot-maintenance → bridge-utility ← bridgeforge`。BP 和 BF 各自可构建，互相不链接。程序分工如下。
 
-BP 总管位于平行的 `source/orchestrator/`，按 tasks、storage、execution、transfer、install、cli 六个独立包组织；不依赖该总管即可使用 Forge 工程能力。BP 包不进入公共源码投影，受管版本登记与公共分发名单分别管理。拆分验证与收口状态以 [六包拆分记录](../../1_delivery/bridgepilot-package-split/plan_2026-11-02_package-split.md)为准，产品整体进展见 [TODO-050 计划](../../1_delivery/bridgepilot-evolution/plan_2026-10-30_bridgepilot-evolution.md)。
-
-| 目录 | 职责 | 主要边界 |
+| 源文件 | 程序或库 | 职责 |
 |---|---|---|
-| `source/forge/core` | 进程、文件与锁、JSON、持久化、构建输入/缓存/收据、公共源码投影、基础版本类型 | 不作同步、发布或 Memory 业务决策 |
-| `source/forge/skeleton` | 骨架合同与基线核验、内容合并、项目 Hook 注册和隔离构建 | 负责骨架语义，不编排 Git 发布 |
-| `source/forge/workflow` | Git 同步、原生发布协调、项目同步和公共产物准备 | 调用项目原生入口构建，确认源码推送后执行平台发布 |
-| `source/forge/memory` | Codex 原生 Memory 同步、远端、冲突、所有权、恢复与后台工作 | 不解析或改写官方 Memory 正文 |
-| `source/forge/checks` | 文档、Skill、TODO、产物布局、指令来源与编码规则 | 返回结构化报告，不拥有 Hook 事件或 CLI 输出流程 |
-| `source/forge/factory` | 工厂 manifest、dogfood、工厂工具与公共产物准备 | 仅工厂使用 |
-| `source/forge/cli` | 公共 `bridgeforge` 命令解析与输出适配 | 主程序版本载体；规则调用对应能力包 |
-| `source/forge/hook` | Hook 事件、输入筛选、会话状态、检查结果与退出码适配 | 主程序版本载体；Windows 无控制台入口 |
+| [source/utility.rs](../../../source/utility.rs) | `bridge-utility` | 路径及链接核对、SHA-256、构建身份、锁、原子替换与回滚、子进程树和超时 |
+| [pilot/dispatch.rs](../../../source/pilot/dispatch.rs) | `bridgepilot-maintenance` | `targets` 核对仓库名单、候选与推送目标，`install` 只维护两个私有 Skill |
+| [forge/installer/install.rs](../../../source/forge/installer/install.rs) | `install` | 按 [assets.toml](../../../source/forge/installer/assets.toml) 预览、安装或升级工厂、项目及用户环境 |
+| [tools/guard_writes.rs](../../../source/forge/tools/guard_writes.rs) | `guard_writes` | 两个项目级 Hook，暂存与待推历史的同源敏感检查 |
+| [tools/cleanup.rs](../../../source/forge/tools/cleanup.rs) | `cleanup` | 运行与构建产物预览、保留、占用核验、按句柄删除 |
+| [tools/sync_memory.rs](../../../source/forge/tools/sync_memory.rs) | `sync_memory` | 已获授权的用户级原生 Memory 共享、冲突及中断恢复 |
 
-```mermaid
-flowchart TD
-  CLI[cli / hook] --> Workflow[workflow]
-  CLI --> Checks[checks]
-  CLI --> Memory[memory]
-  Workflow --> Skeleton[skeleton]
-  Workflow --> Checks
-  Checks --> Skeleton
-  Factory[factory] --> Workflow
-  Factory --> Skeleton
-  Factory --> Checks
-  Memory --> Core[core]
-  Skeleton --> Core
-  Checks --> Core
-  Workflow --> Core
-```
+## 调用关系
 
-根 `Cargo.toml` 显式登记工程成员；`workspace.metadata.bridgeforge.public-members` 选出七个公共包，`factory-members` 选出八个工厂构建包。公共与工厂投影均裁剪清单及依赖闭包锁文件，排除后续总管包及其专属依赖。维护源 `source/forge/<包>` 映射为原有逻辑 `source/<包>`，公共目标仍为 `.codex/hooks/source/<包>/`，不因仓库归组迁移下游目标和既有资产 ID。实际源与独立快照都必须能够锁定构建；再次投影保持幂等。
+1. 用户调用 BP 私有 Skill。Agent 从本机项目列表读取候选根，`targets` 对照个人地址清单，逐项比对来源与推送端点。目录名不能单独证明仓库身份。批次指纹包含清单、选择条件、候选目录及实际匹配。执行前再次确认每个项目均为同一匹配。
+2. [批量升级](../../../source/pilot/skills/bridgepilot-update/SKILL.md)先核实官方来源，更新本机 BP 私有入口，再复用同一批 BF 成品逐个安装。预览不拉取、构建或写入。
+3. [批量发布](../../../source/pilot/skills/bridgepilot-release/SKILL.md)逐仓读取项目规则、原生版本和实际安装的 [git-sync](../../../source/forge/templates/skills/git-sync/SKILL.md)。Git、项目构建工具和托管平台完成发布。单个仓库失败保留现场，其余独立项目可继续。
+4. 日常开发、普通同步、清理及 Memory 共享可独立使用 BF。项目内不安装 BP 私有 Skill 或公共 Rust 源码树。
 
-通用 Skill 唯一维护源为 `source/forge/templates/skills/`；分发清单保留各 Skill 的显式 source、安装 target 和 hash。用户级安装目标仍为 `~/.codex/skills/`，本仓库只镜像已登记的自身 Skill，不把全部 Skill 安装到每个下游。
-
-BP 主版本取自根 `VERSION`，Forge 版本取自 CLI 的 `Cargo.toml`，其余包使用各自的原生版本。项目负责自身版本和依赖锁；工厂从正式源码生成公共投影。
-
-工厂准备从根 workspace 当前源码启动 `bridgeforge-factory`，准备公共 CLI、无控制台 Hook 和私有工厂工具；源码、锁、配方、环境、二进制与收据共同决定复用。公开 CLI 的工厂兼容入口只调用身份核验通过的本地工厂工具。安装与恢复入口为 [INSTALL.md](../../../INSTALL.md)。
-
-本轮实施与验证状态见 [TODO-032 需求卡](../../1_delivery/source-workspace-refactor/requirements_2026-10-24_source-workspace.md)。九包源码、公共投影、dogfood 与独立版本已落地，实际验证以需求卡和受管收据为准；真实下游、正式用户级安装与自然生命周期验证不在本轮范围内。
+[安装与恢复](../../../INSTALL.md)给出构建命令、入口和升级路径。原总管协议仅作[历史资料](bridgepilot-runtime-protocol.md)。

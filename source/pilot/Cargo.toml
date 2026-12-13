@@ -1,0 +1,17 @@
+[package]
+name = "bridgepilot-maintenance"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "bridgepilot-maintenance"
+path = "dispatch.rs"
+
+[dependencies]
+bridge-utility.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+indexmap.workspace = true
+serde_json.workspace = true

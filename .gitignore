@@ -18,12 +18,10 @@ __pycache__/
 # Claude Code 本地配置
 .claude/settings.local.json
 
-# Hook 运行时临时产物（session_snapshot 快照 / focus 锚 / 各 hook 日志 / spinoff 调查
-# 草稿）——全是本机临时产物，含个人绝对路径（C:\Users\bridg）与 transcript 文件名，
-# 绝不可进公开库。整目录忽略，避免 spinoff/ 等新子目录漏网误提交。
+# 本机运行资料、依赖和构建产物
 /.runtime/
 /.deps/
 /.build/
 
-# Cargo build output in the source workspace and generated runtime workspaces.
+# Cargo build output
 target/

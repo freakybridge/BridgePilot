@@ -28,11 +28,10 @@
 
 ## Skill、Hook 与权限
 
-- 只消费当前会话实际发现的 Skill，主路径复用 `confirm`、`develop`、`collab`；按需要使用
-  `sync-docs`、`summary switch`、`escalate` / `debate`；用户验收使用 `summary accept`。
+- 只用当前可用入口。复用 `confirm`、`develop`，按需使用 `summary switch`。用户明确要求才启动 `debate` 或验收。
   继承整包授权；若 Skill 默认流程与约定冲突，保留用户明确决定，只报告真正未决的分叉。
 - 核对项目 AGENTS、`.codex/hooks.json`、受管 runtime 及验证入口。Hook 由对应工具和生命周期
-  事件触发；SessionStart、Stop 等可能含写入，不手工重放来伪造就绪状态。
+  事件触发。不要以手工重放代替原生触发证据。
 - 按项目既有机制核对构建身份与必要 Hook 收据。注册检查、隔离验证、真实用户路径分开报告。
   缺原生触发证据时标未验证；Hook 非零退出按实际语义处理，不能假定已完成操作已回滚。
 - 预检针对实际路径和本次操作；全局 allow 配置、一次获准操作都不代表后续必然获准。

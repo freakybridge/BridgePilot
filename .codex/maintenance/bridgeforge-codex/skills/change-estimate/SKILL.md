@@ -1,6 +1,6 @@
 ---
 name: change-estimate
-description: 供 plan 和 confirm 内部调用，根据需求、已确认边界和当前代码估算修改文件与行数。
+description: 供原生计划和 confirm 内部调用，根据需求、已确认边界和当前代码估算修改文件与行数。
 ---
 
 # 估算修改文件和代码行数

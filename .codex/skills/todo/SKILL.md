@@ -12,7 +12,7 @@ argument: 问题描述（可附关联文档路径或总表记录 ID）
 必须将本次事项记录到当前项目根目录下的 `doc/0_architecture/TODO-INDEX.md`。
 默认只记录，不修改代码；`todo` 负责新问题，`summary` 负责对话总结与验收收口。
 
-写入前读取 [TODO 合同](references/contract.md)及当前项目机器合同，复用已核实规则。
+写入前读取 [TODO 合同](references/contract.md)，复用已核实规则。
 
 ## 核心流程
 
@@ -40,8 +40,7 @@ argument: 问题描述（可附关联文档路径或总表记录 ID）
 ## 禁止事项
 
 - 禁止修改代码、Rule、AGENTS、Hook 或配置；代码问题只能记录。
-- 禁止创建、读取、更新、移动或删除项目 `.codex/memory/`，也禁止调用 `$find-memory`、writer、
-  rebuild、lint、duplicate、usage 或索引机制。
+- 不操作项目旧 Memory。
 - 禁止直接写入或把内容路由到 Codex 原生 `~/.codex/memories/`。
 - 禁止删除或覆盖既有 TODO；禁止把“btw / 顺便”等日常语气当作自动触发信号。
 

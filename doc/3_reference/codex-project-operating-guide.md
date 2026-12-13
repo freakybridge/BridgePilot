@@ -1,36 +1,16 @@
 # Codex 项目操作指南
 
-## AGENTS 项目专区
-
-项目级约束只写入根 `AGENTS.md` 的 `BRIDGEFORGE:PROJECT` 区域，或写入对应目录的嵌套 `AGENTS.md`。禁止修改 `BRIDGEFORGE:PUBLIC` 区域；编辑后 hook 会提示，pre-commit 会同时检查工作树与 staged blob，因而“先暂存公共区修改、再恢复工作树”不能绕过硬闸。
-
-项目专区固定包含项目架构红线、业务与安全红线、目录地图、快速命令和目录级 AGENTS 索引。嵌套 `AGENTS.md`、项目自有 hook、项目 handler 与 pre-commit extension 均是项目资产，bridgeforge-codex 不覆盖、不删除、不重新格式化。
+从对应项目的真实 Git 根开始，先核对适用的 AGENTS 和同类实现。项目定制放在项目区、嵌套 AGENTS 或项目自有 Skill。公共区变更回到模板维护，更新方式见 [INSTALL.md](../../INSTALL.md)。
 
 ## Hook 检查边界
 
-Shell 路径防护识别已支持写命令的实际目标：复制只检查目标，移动同时检查源和目标；相对路径从工具声明的工作目录解析，已有链接按真实位置核对。已识别的写入若含动态目标、未支持参数或工作目录变化，要求拆分为直接命令。它是有限命令识别器，不执行 Shell，也不代替平台对未知程序和外部副作用的权限控制。
+[写入检查](codex-hook-signals.md)处理常见命令、直接编辑和补丁，无法判定业务职责或覆盖任意程序内部行为。项目可以独立维护[业务 Hook](project-rust-hooks.md)。更新后分别验证注册、工具身份、实际触发和业务结果。
 
-普通编辑只检查本次涉及文本的编码，多文件补丁覆盖全部目标；修改 AGENTS、受管合同、Hook/配置入口、规则或文档索引等指令来源时才执行完整指令检查。完整遍历在入口剪去原已排除的 `.git`、`.runtime` 和 `doc/4_archive` 子树。无关存量问题不再由普通编辑即时报告，提交前 index 编码硬闸和项目 Map 新鲜度机制保持原职责。
+## 操作流程
 
-SessionStart 查询 Git 的有效 `core.hooksPath`（包含 global、local、worktree 来源），保留已有配置；查询失败不按未配置处理。仅当确实未配置且默认 hooks 目录没有非 sample 文件时初始化本地 `.githooks`。项目自有 Hook 不会被自动接管。
-
-## 文档治理
-
-文档布局、各层职责与当前索引以 `doc/README.md` 为唯一事实源。完成的 delivery 或 Bug 需要归档时调用 `$archive-scan`；本文不复制各层含义或索引同步红线。
-
-## 换机与依赖
-
-clone 后先按项目主语言恢复受版本控制的依赖。BridgeForge 骨架只恢复锁定的 Cargo workspace；业务 Python 项目才建立自己的 `.venv`，Node 项目使用 `package.json`。语言环境不得混入骨架 Hook 运行链，目录改名后也不得复用含旧绝对路径的环境。
-
-禁止在用户目录保存项目才能运行的关键配置，禁止在依赖清单中写本机绝对路径。机器特定凭据只提供受版本控制的示例与重建步骤，不提交真实凭据。
-
-## 版本域隔离
-
-项目根 `VERSION` 表示主程序整体发布；项目自有子包各自登记独立版本及唯一原生来源。`.codex/.bridgeforge_codex_version` 只表示 bridgeforge-codex 骨架版本，不能代替主程序或子包版本。
-
-版本红线以根 `AGENTS.md`「版本与发布」「骨架与 Memory」为准。develop 验证后升子包并自动判定稳定版，release 核验收口后只升主程序并公告累计包变化；入口、能力和验证状态见[版本生命周期设计](../0_architecture/design/package-version-lifecycle.md)。普通 git-sync 不主动升版，不受子包收口门槛限制。
-
-骨架更新的 preflight、事务、回滚和骨架版本戳写入顺序仍归 `$bridgeforge-codex` 及统一同步器，不与业务版本收口混用。骨架更新不替项目生成业务验证证据。
+- 计划包含预计修改文件和代码行数。开发依照 `develop`，由 Agent 完成必要的项目验证和文档同步。文档布局、生命周期和归档以[文档索引](../README.md)为准。
+- 单仓普通 `git-sync` 直接使用 Git，不追加发布或升版。正式发布需明确授权，按[版本说明](../0_architecture/design/package-version-lifecycle.md)核对项目依据及远端结果。跨项目批量更新或发布见 [BP 批量维护](../../INSTALL.md#bp-批量维护)。
+- 恢复、换机及本机产物路径以 [INSTALL.md](../../INSTALL.md) 和[三目录规则](../0_architecture/design/artifact-layout.md)为准。不要把机器凭据、本机绝对路径或环境目录提交到仓库。
 
 ## 大版本依赖升级 Spike
 

@@ -61,3 +61,4 @@
 | TODO-055 | 2026-11-04 | 安装／升级完整发布入口、GitLab 支持与工作流提速的开发及本地验证已获用户验收，并授权 BP／Forge release；真实四项目新版安装、发布及 GitLab 上传核验尚未完成，保留原范围继续推进 | 进行中 | 原需求 | [需求：发布入口、GitLab 与高效工作流](../1_delivery/native-release/requirements_2026-11-04_install-release-entry.md)、[验收：开发与本地验证阶段](../1_delivery/native-release/requirements_2026-11-04_install-release-entry.md#用户验收与发布授权2026-11-04) |
 | TODO-056 | 2026-12-13 | 普通 git-sync 沿用全仓授权，免重复确认 | 进行中 | 原需求 | [需求：普通同步授权](../1_delivery/runtime-keep/requirements_2026-12-13_sync-cleanup.md) |
 | TODO-057 | 2026-12-13 | cleanup 首层 keep- 保留与配置、下载目录迁移 | 进行中 | 原需求 | [需求：运行目录保留规则](../1_delivery/runtime-keep/requirements_2026-12-13_sync-cleanup.md) |
+| TODO-058 | 2026-12-13 | BP 与 BF 保留现有功能，生产代码硬上限 3,000 行。精简重复逻辑后本地验证 2,999 行，待试用 | 进行中 | 原需求 | [需求：BP 与 BF 整体重构](../1_delivery/bp-bf-refactor/requirements_2026-12-13_architecture.md) |

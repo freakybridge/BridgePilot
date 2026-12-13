@@ -1,0 +1,40 @@
+[package]
+name = "bridgeforge"
+version = "25.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "install"
+path = "installer/install.rs"
+
+[[bin]]
+name = "guard_writes"
+path = "tools/guard_writes.rs"
+
+[[bin]]
+name = "cleanup"
+path = "tools/cleanup.rs"
+
+[[bin]]
+name = "sync_memory"
+path = "tools/sync_memory.rs"
+
+[dependencies]
+bridge-utility.workspace = true
+anyhow.workspace = true
+atomicwrites.workspace = true
+clap.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true
+tempfile.workspace = true
+toml_edit.workspace = true
+tree-sitter.workspace = true
+tree-sitter-powershell.workspace = true
+tree-sitter-bash.workspace = true
+walkdir.workspace = true
+xml-rs.workspace = true
+windows-sys.workspace = true

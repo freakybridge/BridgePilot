@@ -4,7 +4,7 @@
 
 每个下游项目的 `doc/README.md` frontmatter 声明 `delivery_layout: flat | milestone`。所有 skill 必须读取该声明；未声明、混用或迁移中时停止并要求用户决定。
 
-Template `templates/doc/README.md` 是生命周期字段、允许值和转换红线的产品单一事实源；安装后的项目 `doc/README.md` 是该合同与项目索引的当前投影。Skill 只引用该合同，禁止各自定义另一套状态词。
+[公共文档模板](../../../source/forge/templates/doc/README.md)给出新项目的默认规则。安装器只初始化缺失的种子，已有 `doc/README.md` 及项目资料由项目维护。Skill 只引用该合同，禁止各自定义另一套状态词。
 
 `lifecycle` 只表达事项是否仍属当前工作，`validation_status` 只表达验证进度。旧 `status` 与正文状态在完成迁移前仅作证据；缺少 `lifecycle` 的事项必须标为 `unclassified`，禁止猜成 active、completed 或 superseded。
 
@@ -15,6 +15,7 @@ Template `templates/doc/README.md` 是生命周期字段、允许值和转换红
 - `2_bugs/`：Bug 的发现、复现、根因、修复、验证与回归。
 - `3_reference/`：外部资料与来源信息。
 - `4_archive/`：按原交付层级保存已完成 delivery，按 `bugs/` 保存已解决 Bug。
+- `5_project_knowledgebase/` 收录项目自有的长期资料，更新骨架时保留原文。
 
 ## 生命周期写入者
 
