@@ -115,13 +115,28 @@ if ($LASTEXITCODE -ne 0) { throw 'User install failed' }
 & .\.build\bridgeforge\cargo\release\install.exe --user --replace-preferences --check
 ```
 
-按[历史资产处理](#历史资产处理)核对删除清单。核对程序与同批成品及 `tools.sha256` 后，只读运行 `sync_memory.exe status | Out-String`，检查退出码。保护个人配置、业务 Hook、两代原生 Memory 和有效设备授权。旧授权不自动沿用。首次启用、注册定时任务、更换仓库、改变共享范围均需另行授权。
+按[历史资产处理](#历史资产处理)核对删除清单。个人环境检查失败时停止依赖操作。单独安装 BF 到此结束。**BP 安装和升级还要执行下一节，每台电脑每批一次。** 不从旧版总管迁移授权，不改业务 Hook。
 
 ### 开启共享
 
 每台电脑都要安装上述组件并单独授权。仅限用户明确允许向该私有仓库传送两代原生 Memory 目录中的可共享文件。同步内容可能包含工作资料。使用已登录 github.com 的 GitHub CLI、Git 和用户确认的私有 `<owner>/bridgeforge-codex-memories` 仓库，使用 main。请勿把凭据写进参数或仓库。所有设备切换前先停用旧同步器，保留原有数据和远端历史。核对未运行旧 worker、旧用户 Hook 或第三方同步程序。
 
-在个人 PowerShell 窗口运行以下步骤，先切到已核实的 Codex 用户目录。
+**BP 默认开启，每 15 分钟同步一次。** 在已核实的专用源码根运行下列预览。程序核对 BP Skill、BF 同批成品、安装摘要与构建身份。只读预览和检查不联网、不写入，不能证明远端可用。
+
+```powershell
+& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory --dry-run
+if ($LASTEXITCODE) { throw 'Memory preview failed' }
+```
+
+根据 `memory.authorization` 选择一次操作。
+
+1. `unconfigured` 或 `manual` 且没有已核实的任务时，先确认私有仓库和本机持续双向传输授权。可用 `gh api user --jq .login` 建议 OWNER，不自动建仓。授权后执行 `& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory --owner OWNER --accept-share`。设备名默认用计算机名，格式不符时自动派生。重名时用 `--device PC02` 指定唯一标识。未获授权时不传输，报告待授权。
+2. `automatic` 或 `manual` 且已有匹配任务时执行 `& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory`。自动模式会补建丢失的任务。先验证私有仓库可写和首轮同步结果，再注册或复用任务。工具记录 Git 和 gh 的绝对路径，失效时由升级重新查找。同名任务配置不符、设备绑定异常或旧触发器仍在时停止并核对。
+3. `disabled` 保持关闭。用户主动撤回后，必须重新明确授权才能用下方 BF 的 `enable` 恢复原绑定。更换仓库或扩大共享范围需另获授权。
+
+检查退出码。失败时保留现场，冲突按下文处理后重跑 `& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory`。最后执行 `& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory --check`，仅退出码为零且 `ready=true` 表示同步已核实、任务配置已就绪。`memory.state.last_scheduled` 是最近一次后台入口成功时间（Unix 秒），为空表示尚无成功记录。安装完成时无需等待下一个周期，不能将任务注册当作后台已运行。未就绪时分别报告安装结果与共享状态。
+
+**单独使用 BF 或处理冲突**时，先切到已核实的 Codex 用户目录。以下手动启用步骤供单独使用 BF 的用户执行，BP 已授权设备不要重复执行。
 
 ```powershell
 $homeDir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
@@ -240,7 +255,7 @@ BP 维护两个私有 Skill（`bridgepilot-update`、`bridgepilot-release`），
 
 ### 旧版首次切换
 
-在新根执行 `bridgepilot-maintenance.exe source --check` 核验入口、官方检出与当前提交。批量发布到此为止，不运行后续退役步骤。正常升级按[升级 Skill](source/pilot/skills/bridgepilot-update/SKILL.md)保持原有选仓范围，按[准备 BF](#准备-bf)锁定构建，并先验证本次 BF 用户级安装及工具身份。
+在新根执行 `bridgepilot-maintenance.exe source --check` 核验入口、官方检出与当前提交。批量发布到此为止，不运行后续安装或退役步骤。**首次安装**即使没有下游项目，也要按[准备 BF](#准备-bf)锁定构建，完成 [BF 个人环境](#bf-个人环境)及[开启共享](#开启共享)。**正常升级**按[升级 Skill](source/pilot/skills/bridgepilot-update/SKILL.md)保留原选仓范围，在每批个人环境检查后执行相同的共享步骤。
 
 默认用户目录的旧专用检出是 `%USERPROFILE%\.bridgepilot-source`。旧版入口可能已在旧位置快进并安装两个新版 Skill。此时退出旧目录，重读新版升级入口，在新位置完成上述安装，继续同一次请求。不要移动、复制或合并旧检出，不创建兼容链接。若旧入口在更新之前因目录缺失而无法启动，直接按本页[安装和恢复](#安装和恢复)从官方重建。自定义 `CODEX_HOME` 不自动处理默认用户主目录的旧检出。
 

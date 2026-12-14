@@ -2,7 +2,7 @@
 #![windows_subsystem = "windows"]
 use anyhow::{Context, Result, bail, ensure};
 use bridge_utility::{
-    Change, apply, backup, checked, codex_home, directory, exit_on_identity, git, git_label,
+    Change, apply, backup, checked, codex_home, directory, exit_on_identity, git_label, git_with,
     linked, lock, output_line, read, safe, sha256, valid_filename, write,
 };
 use clap::Parser;
@@ -29,6 +29,15 @@ type Devices = BTreeMap<String, u64>;
 #[derive(Parser)]
 #[command(version)]
 enum Action {
+    /// Verify a sync, then ensure a 15-minute task. First use requires explicit consent.
+    Ensure {
+        #[arg(long, requires = "accept_share")]
+        owner: Option<String>,
+        #[arg(long, requires = "owner")]
+        device: Option<String>,
+        #[arg(long, requires = "owner")]
+        accept_share: bool,
+    },
     /// Approve both native stores for this profile, device and verified repository.
     Enable {
         #[arg(long)]
@@ -61,6 +70,52 @@ struct Grant {
     device: String,
     repo_id: u64,
     enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    automatic: Option<Runtime>,
+}
+
+// A scheduled task does not inherit the Codex session's PATH.
+#[derive(Serialize, Deserialize)]
+struct Runtime {
+    git: PathBuf,
+    gh: PathBuf,
+}
+
+impl Runtime {
+    fn discover() -> Result<Self> {
+        let path = env::var_os("PATH").context("missing PATH")?;
+        let find = |name: &str| {
+            env::split_paths(&path)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join(name))
+                .find(|p| p.is_file())
+                .with_context(|| format!("missing {name} in PATH"))
+        };
+        let tools = Self {
+            git: find("git.exe")?,
+            gh: find("gh.exe")?,
+        };
+        tools.validate()?;
+        for exe in [&tools.git, &tools.gh] {
+            checked(Command::new(exe).arg("--version"), &[], 10)
+                .with_context(|| format!("cannot run {}", exe.display()))?;
+        }
+        Ok(tools)
+    }
+
+    fn validate(&self) -> Result<()> {
+        for (file, name) in [(&self.git, "git.exe"), (&self.gh, "gh.exe")] {
+            ensure!(
+                file.is_absolute()
+                    && file
+                        .file_name()
+                        .is_some_and(|v| v.eq_ignore_ascii_case(name))
+                    && file.is_file(),
+                "invalid {name} path; refresh BP"
+            );
+        }
+        Ok(())
+    }
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -70,6 +125,8 @@ struct State {
     verified: u64,
     devices: Devices,
     pending: Option<Pending>,
+    #[serde(default)]
+    last_scheduled: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -202,10 +259,10 @@ fn url(owner: &str) -> String {
     format!("https://github.com/{owner}/{REMOTE}.git")
 }
 
-fn verify_repo(owner: &str) -> Result<u64> {
+fn verify_repo(owner: &str, tools: Option<&Runtime>) -> Result<u64> {
     ensure!(git_label(owner, 39), "invalid GitHub owner");
     let repo = format!("{owner}/{REMOTE}");
-    let mut cmd = Command::new("gh");
+    let mut cmd = Command::new(tools.map_or(Path::new("gh"), |t| &t.gh));
     cmd.env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .args(["api", "--hostname", "github.com", &format!("repos/{repo}")]);
@@ -218,6 +275,10 @@ fn verify_repo(owner: &str) -> Result<u64> {
     let private = info["private"] == true && info["visibility"] == "private";
     let valid = private && matches && info["archived"] == false;
     ensure!(valid, "unverified private repository");
+    ensure!(
+        tools.is_none() || info["permissions"]["push"] == true,
+        "private repository is not writable"
+    );
     let id = info["id"].as_u64().context("missing repository id")?;
     ensure!(id > 0, "invalid GitHub repository id");
     Ok(id)
@@ -231,7 +292,16 @@ struct Remote<'a> {
 
 impl Remote<'_> {
     fn command(&self, args: &[&str], data: &[u8]) -> Result<Vec<u8>> {
-        let mut cmd = git(&self.cache)?;
+        let tools = self.grant.automatic.as_ref();
+        let mut cmd = git_with(&self.cache, tools.map_or(Path::new("git"), |t| &t.git))?;
+        if let Some(t) = tools {
+            let path = env::var_os("PATH").unwrap_or_default();
+            let first = [&t.gh, &t.git].map(|p| p.parent().unwrap().to_owned());
+            cmd.env(
+                "PATH",
+                env::join_paths(first.into_iter().chain(env::split_paths(&path)))?,
+            );
+        }
         for key in [
             "GIT_CONFIG_COUNT",
             "GIT_CONFIG_PARAMETERS",
@@ -269,7 +339,7 @@ impl Remote<'_> {
     }
 
     fn head(&self) -> Result<Option<String>> {
-        let repo = verify_repo(&self.grant.owner)?;
+        let repo = verify_repo(&self.grant.owner, self.grant.automatic.as_ref())?;
         ensure!(repo == self.grant.repo_id, "repository identity changed");
         let fetch = self.line(&["remote", "get-url", "--all", "origin"], &[])?;
         let push = self.line(&["remote", "get-url", "--push", "--all", "origin"], &[])?;
@@ -506,7 +576,7 @@ fn merge(
     Ok((ours, merged, changed))
 }
 
-fn sync(home: &Path, dir: &Path, grant: &Grant, action: &Action) -> Result<Value> {
+fn sync(home: &Path, dir: &Path, grant: &Grant, action: &Action, first: bool) -> Result<Value> {
     let remote = Remote {
         grant,
         cache: directory(&safe(dir, "cache.git")?, true)?,
@@ -520,6 +590,16 @@ fn sync(home: &Path, dir: &Path, grant: &Grant, action: &Action) -> Result<Value
     ensure!(state.repo_id == grant.repo_id, "repository changed");
     let head = remote.fetch()?;
     let origin = remote.snapshot(head.as_deref())?;
+    if first {
+        ensure!(
+            !origin
+                .devices
+                .keys()
+                .any(|id| id.eq_ignore_ascii_case(&grant.device)),
+            "device already in use; choose a unique --device"
+        );
+        save(&dir.join("authorization.json"), grant)?;
+    }
     let local = capture(home)?;
     let mut base = None;
     if let Some(previous) = state.head.as_deref() {
@@ -576,6 +656,9 @@ fn sync(home: &Path, dir: &Path, grant: &Grant, action: &Action) -> Result<Value
     }
     state.head = commit;
     state.verified = now();
+    if matches!(action, Action::Scheduled) {
+        state.last_scheduled = Some(state.verified);
+    }
     state.devices = verified.devices;
     state.pending = None;
     apply(&changes, || {
@@ -593,30 +676,97 @@ fn sync(home: &Path, dir: &Path, grant: &Grant, action: &Action) -> Result<Value
     )
 }
 
-fn check_task(name: &str, exe: &str) -> Result<()> {
+fn check_task(name: &str, exe: &str) -> Result<bool> {
+    let fields = match bridge_utility::task_fields(name)? {
+        Some(fields) => fields,
+        None => {
+            // A failed XML query alone does not prove absence.
+            let list = checked(
+                bridge_utility::task_command()?.args(["/Query", "/FO", "CSV", "/NH"]),
+                &[],
+                30,
+            )?;
+            let prefix = format!("\"\\{name}\",").to_ascii_lowercase();
+            if String::from_utf8_lossy(&list)
+                .lines()
+                .any(|line| line.to_ascii_lowercase().starts_with(&prefix))
+            {
+                bail!("cannot inspect existing Memory task");
+            }
+            return Ok(false);
+        }
+    };
+    let who = env::var_os("SystemRoot").context("SystemRoot")?;
+    let id = checked(
+        Command::new(PathBuf::from(who).join("System32/whoami.exe"))
+            .args(["/user", "/fo", "csv", "/nh"]),
+        &[],
+        10,
+    )?;
+    let text = String::from_utf8_lossy(&id);
+    let sid = text
+        .trim()
+        .rsplit(',')
+        .next()
+        .unwrap_or("")
+        .trim_matches('"');
+    ensure!(sid.starts_with("S-1-"), "cannot verify current user SID");
+    validate_task(fields, exe, sid)?;
+    Ok(true)
+}
+
+fn validate_task(fields: Vec<(String, String)>, exe: &str, sid: &str) -> Result<()> {
     let mut values = BTreeMap::new();
-    let required = ["Command", "Arguments", "Interval", "LogonType", "RunLevel"];
-    for (key, value) in bridge_utility::task_fields(name)? {
-        ensure!(key != "Enabled" || value != "false", "task disabled");
+    let required = [
+        "trigger",
+        "action",
+        "Command",
+        "Arguments",
+        "Interval",
+        "LogonType",
+        "RunLevel",
+        "UserId",
+    ];
+    for (key, value) in fields {
+        ensure!(key != "Enabled" || value == "true", "task disabled");
+        ensure!(
+            !matches!(
+                key.as_str(),
+                "RepeatDuration" | "EndBoundary" | "WorkingDirectory"
+            ),
+            "unexpected task setting"
+        );
         if required.contains(&key.as_str()) {
             let prior = values.insert(key, value);
             ensure!(prior.is_none(), "duplicate task field");
         }
     }
     let get = |k: &str| values.get(k).map_or("", String::as_str);
-    let task = get("Command").trim_matches('"') == exe && get("Arguments") == "scheduled";
+    ensure!(
+        get("trigger") == "TimeTrigger" && get("action") == "Exec",
+        "unexpected task trigger or action"
+    );
+    let task = get("Command").trim_matches('"').eq_ignore_ascii_case(exe)
+        && get("Arguments") == "scheduled";
     let logon = get("LogonType") == "InteractiveToken";
     let limited = matches!(get("RunLevel"), "" | "LeastPrivilege");
-    let valid = task && logon && limited && get("Interval") == "PT15M";
+    let valid = task && logon && limited && get("Interval") == "PT15M" && get("UserId") == sid;
     ensure!(valid, "scheduled task differs");
     Ok(())
 }
 
-fn schedule(device: &str) -> Result<Value> {
+fn task(device: &str, create_missing: bool) -> Result<Value> {
+    ensure!(git_label(device, 39), "invalid device");
     let exe = env::current_exe()?;
     let name = format!("BridgeForge-Memory-{device}");
     let path = exe.to_str().context("executable path")?;
     let path = path.trim_start_matches(r"\\?\");
+    if check_task(&name, path)? {
+        return Ok(json!({"status":"current","task":name}));
+    }
+    if !create_missing {
+        return Ok(json!({"status":"missing","task":name}));
+    }
     let command = format!("\"{path}\" scheduled");
     ensure!(!command.contains(['%', '\n', '\r']), "invalid task path");
     let mut create = bridge_utility::task_command()?;
@@ -624,8 +774,61 @@ fn schedule(device: &str) -> Result<Value> {
         "/Create", "/SC", "MINUTE", "/MO", "15", "/IT", "/RL", "LIMITED",
     ]);
     checked(create.args(["/TN", &name, "/TR", &command]), &[], 30)?;
-    check_task(&name, path)?;
+    ensure!(
+        check_task(&name, path)?,
+        "task not found after registration"
+    );
     Ok(json!({"status":"registered","task":name}))
+}
+
+fn status(dir: &Path, binding: &str, grant: Option<Grant>) -> Result<Value> {
+    let state: Option<State> = load(&dir.join("state.json"))?;
+    let health: Option<Value> = load(&dir.join("status.json"))?;
+    let mut schedule = Value::Null;
+    let mut ready = false;
+    let auth = match &grant {
+        None => "unconfigured",
+        Some(g) if g.version != 2 || g.binding != binding => "invalid_binding",
+        Some(g) if !g.enabled => "disabled",
+        Some(g) => {
+            schedule = task(&g.device, false)
+                .unwrap_or_else(|e| json!({"status":"blocked","error":format!("{e:#}")}));
+            if let Some(tools) = &g.automatic {
+                let verified = state.as_ref().is_some_and(|s| {
+                    s.repo_id == g.repo_id && s.verified > 0 && s.pending.is_none()
+                });
+                ready = verified
+                    && schedule["status"] == "current"
+                    && tools.validate().is_ok()
+                    && health.as_ref().is_some_and(|h| {
+                        matches!(
+                            h["status"].as_str(),
+                            Some(
+                                "ready"
+                                    | "noop"
+                                    | "push"
+                                    | "restore"
+                                    | "merge"
+                                    | "current"
+                                    | "registered"
+                            )
+                        )
+                    });
+                "automatic"
+            } else {
+                "manual"
+            }
+        }
+    };
+    let state = state.map(|s| {
+        json!({"head":s.head,"repo_id":s.repo_id,"devices":s.devices,
+        "verified":s.verified,"pending":s.pending.is_some(),"last_scheduled":s.last_scheduled})
+    });
+    Ok(
+        json!({"state":state,"last_attempt":health,"enabled":matches!(auth,"manual"|"automatic"),
+        "authorization":auth,"owner":grant.as_ref().map(|g|&g.owner),"device":grant.as_ref().map(|g|&g.device),
+        "schedule":schedule,"ready":ready}),
+    )
 }
 
 fn execute(action: Action) -> Result<Value> {
@@ -635,7 +838,8 @@ fn execute(action: Action) -> Result<Value> {
     } else {
         directory(&codex_home()?, false)?
     };
-    let binding = sha256(&to_vec(&(&home, env::var("COMPUTERNAME")?))?);
+    let computer = env::var("COMPUTERNAME")?;
+    let binding = sha256(&to_vec(&(&home, &computer))?);
     let installed = safe(&home, "bridgeforge/bin/sync_memory.exe")?;
     let actual = exe.canonicalize()?;
     let authorized = installed.canonicalize()? == actual;
@@ -644,15 +848,16 @@ fn execute(action: Action) -> Result<Value> {
     let config = safe(&dir, "authorization.json")?;
     let health = safe(&dir, "status.json")?;
     if matches!(action, Action::Status) {
-        let mut state = load::<Value>(&dir.join("state.json"))?.unwrap_or(Value::Null);
-        if let Some(v) = state.get_mut("pending") {
-            *v = json!(!v.is_null());
-        }
-        return Ok(
-            json!({"state":state,"last_attempt":load::<Value>(&health)?,"enabled":load::<Grant>(&config)?.is_some_and(|g|g.enabled && g.binding==binding)}),
-        );
+        return status(&dir, &binding, load(&config)?);
     }
-    if !matches!(action, Action::Enable { .. }) {
+    if !matches!(
+        action,
+        Action::Enable { .. }
+            | Action::Ensure {
+                accept_share: true,
+                ..
+            }
+    ) {
         ensure!(config.is_file(), "Memory sharing is not authorized");
     }
     let _guard = lock(&dir.join("sync.lock"))?;
@@ -665,7 +870,7 @@ fn execute(action: Action) -> Result<Value> {
     {
         let approved = accept_share && git_label(&device, 39);
         ensure!(approved, "explicit consent and a device name required");
-        let repo_id = verify_repo(&owner)?;
+        let repo_id = verify_repo(&owner, None)?;
         if let Some(prior) = authorization {
             let same = prior.repo_id == repo_id && prior.device == device;
             ensure!(same, "profile already bound");
@@ -677,11 +882,43 @@ fn execute(action: Action) -> Result<Value> {
             device,
             repo_id,
             enabled: true,
+            automatic: None,
         };
         save(&config, &grant)?;
         return Ok(json!({"status":"authorized","repository_id":repo_id}));
     }
-    let mut grant = authorization.context("missing authorization")?;
+    let first = authorization.is_none();
+    let mut grant = match (authorization, &action) {
+        (Some(g), _) => g,
+        (
+            None,
+            Action::Ensure {
+                owner: Some(owner),
+                device,
+                accept_share: true,
+            },
+        ) => {
+            let device = device.clone().unwrap_or_else(|| {
+                if git_label(&computer, 39) {
+                    computer
+                } else {
+                    format!("PC-{}", &binding[..12])
+                }
+            });
+            ensure!(git_label(&device, 39), "invalid device");
+            let tools = Runtime::discover()?;
+            Grant {
+                version: 2,
+                owner: owner.clone(),
+                device,
+                repo_id: verify_repo(owner, Some(&tools))?,
+                enabled: true,
+                binding: binding.clone(),
+                automatic: Some(tools),
+            }
+        }
+        _ => bail!("missing authorization"),
+    };
     if matches!(action, Action::Disable) {
         grant.enabled = false;
         save(&config, &grant)?;
@@ -696,14 +933,54 @@ fn execute(action: Action) -> Result<Value> {
         for trigger in ["bridgeforge-memory-hook", "memory-sync hook"] {
             ensure!(!hooks.contains(trigger), "retire old Memory trigger");
         }
+        if let Action::Ensure {
+            owner,
+            device,
+            accept_share,
+        } = &action
+        {
+            ensure!(
+                owner
+                    .as_ref()
+                    .is_none_or(|o| o.eq_ignore_ascii_case(&grant.owner))
+                    && device.as_ref().is_none_or(|d| d == &grant.device),
+                "profile already bound"
+            );
+            let existing = task(&grant.device, false)?;
+            if !first {
+                ensure!(
+                    *accept_share || grant.automatic.is_some() || existing["status"] == "current",
+                    "automatic sync needs consent"
+                );
+                if !grant
+                    .automatic
+                    .as_ref()
+                    .is_some_and(|t| t.validate().is_ok())
+                {
+                    let tools = Runtime::discover()?;
+                    ensure!(
+                        verify_repo(&grant.owner, Some(&tools))? == grant.repo_id,
+                        "repository identity changed"
+                    );
+                    grant.automatic = Some(tools);
+                    save(&config, &grant)?;
+                }
+            }
+            let sync = sync(&home, &dir, &grant, &action, first)?;
+            let schedule = task(&grant.device, true)?;
+            return Ok(json!({"status":"ready","sync":sync,"schedule":schedule}));
+        }
+        if let Some(tools) = &grant.automatic {
+            tools.validate()?;
+        }
         if !matches!(action, Action::Schedule) {
-            return sync(&home, &dir, &grant, &action);
+            return sync(&home, &dir, &grant, &action, false);
         }
         let state: State = load(&dir.join("state.json"))?.context("run and verify a sync first")?;
         let ready =
             state.verified != 0 && state.pending.is_none() && state.repo_id == grant.repo_id;
         ensure!(ready, "sync not verified");
-        schedule(&grant.device)
+        task(&grant.device, true)
     })();
     let receipt = match &result {
         Ok(value) => value.clone(),

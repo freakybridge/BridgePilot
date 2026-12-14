@@ -1,6 +1,6 @@
 [package]
 name = "bridgeforge"
-version = "26.3.2"
+version = "26.4.0"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true

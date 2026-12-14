@@ -331,22 +331,78 @@ pub fn task_command() -> Result<Command> {
     Ok(Command::new(root.join("System32/schtasks.exe")))
 }
 
-pub fn task_fields(name: &str) -> Result<Vec<(String, String)>> {
+// Redirected schtasks output may retain the UTF-16 declaration in an OEM byte stream.
+fn task_xml(bytes: Vec<u8>) -> Result<Vec<u8>> {
+    use windows_sys::Win32::Globalization::{CP_OEMCP, MB_ERR_INVALID_CHARS, MultiByteToWideChar};
+    let declaration = br#"<?xml version="1.0" encoding="UTF-16"?>"#;
+    let Some(data) = bytes.strip_prefix(declaration) else {
+        return Ok(bytes);
+    };
+    if std::str::from_utf8(data).is_ok() {
+        return Ok(data.to_vec());
+    }
+    let mut buf = vec![0; data.len()];
+    let n = data.len().try_into()?;
+    let count = unsafe {
+        MultiByteToWideChar(
+            CP_OEMCP,
+            MB_ERR_INVALID_CHARS,
+            data.as_ptr(),
+            n,
+            buf.as_mut_ptr(),
+            n,
+        )
+    };
+    ensure!(count > 0, "invalid task encoding");
+    Ok(String::from_utf16(&buf[..count as usize])?.into_bytes())
+}
+
+pub fn task_fields(name: &str) -> Result<Option<Vec<(String, String)>>> {
     use xml::reader::{EventReader, XmlEvent};
     let mut cmd = task_command()?;
-    let xml = checked(cmd.args(["/Query", "/TN", name, "/XML"]), &[], 20)?;
+    let out = run(cmd.args(["/Query", "/TN", name, "/XML"]), &[], 20)?;
+    if !out.status.success() {
+        return Ok(None);
+    }
     let mut fields = Vec::new();
     let mut key = String::new();
-    for event in EventReader::new(xml.as_slice()) {
+    let mut repetition = false;
+    for event in EventReader::new(task_xml(out.stdout)?.as_slice()) {
         match event? {
-            XmlEvent::StartElement { name, .. } => key = name.local_name,
-            XmlEvent::EndElement { .. } => key.clear(),
+            XmlEvent::StartElement { name, .. } => {
+                key = name.local_name;
+                if key == "Repetition" {
+                    repetition = true;
+                }
+                if key == "Duration" && repetition {
+                    key = "RepeatDuration".into();
+                }
+                if key.ends_with("Trigger")
+                    || matches!(
+                        key.as_str(),
+                        "Exec" | "ComHandler" | "SendEmail" | "ShowMessage"
+                    )
+                {
+                    let group = if key.ends_with("Trigger") {
+                        "trigger"
+                    } else {
+                        "action"
+                    };
+                    fields.push((group.into(), key.clone()));
+                }
+            }
+            XmlEvent::EndElement { name } => {
+                if name.local_name == "Repetition" {
+                    repetition = false;
+                }
+                key.clear();
+            }
             XmlEvent::Characters(v) | XmlEvent::CData(v) => fields.push((key.clone(), v)),
             _ => (),
         }
     }
     ensure!(!fields.is_empty(), "empty task query");
-    Ok(fields)
+    Ok(Some(fields))
 }
 
 #[derive(clap::Args)]
@@ -822,13 +878,17 @@ pub fn git_label(name: &str, max: usize) -> bool {
 }
 
 pub fn git(root: &Path) -> Result<Command> {
+    git_with(root, Path::new("git"))
+}
+
+pub fn git_with(root: &Path, program: &Path) -> Result<Command> {
     let roots = ["DIR", "WORK_TREE", "COMMON_DIR", "INDEX_FILE"];
     let stores = ["OBJECT_DIRECTORY", "ALTERNATE_OBJECT_DIRECTORIES"];
     for name in roots.into_iter().chain(stores) {
         let key = format!("GIT_{name}");
         ensure!(std::env::var_os(&key).is_none(), "Git override: {key}");
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(program);
     let settings = [("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0")];
     cmd.current_dir(root).envs(settings);
     Ok(cmd)

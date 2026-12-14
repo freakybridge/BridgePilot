@@ -1,6 +1,6 @@
 ---
 name: bridgepilot-update
-description: 更新本机 BP，按统一模板覆盖用户级 AGENTS.md，并升级 Codex 原生项目列表中已接入 BF 的下游。支持指定项目和只读预览，不启用共享、不提交或发布。
+description: 更新本机 BP，统一用户级 AGENTS.md，默认启用每 15 分钟一次的 Memory 共享，并升级已接入 BF 的下游。首次共享需授权。支持指定项目和只读预览，不提交或发布。
 user_invocable: true
 argument: 可选 --dry-run，可重复 --project <项目名、绝对路径或完整仓库地址>
 ---
@@ -28,7 +28,10 @@ argument: 可选 --dry-run，可重复 --project <项目名、绝对路径或完
 每批用 `source/forge/installer/user-agents.md` 统一当前用户的 `<CODEX_HOME>/AGENTS.md`。缺失时创建，内容不同时直接整份覆盖，包括空文件和个人修改，不另行确认或备份。内容一致时不重写。其他个人配置保持不变。
 
 7. 核实当前用户和用户根，执行 `install.exe --user --replace-preferences --dry-run`，核对偏好、工具、退役清单和指纹。只读模式只报告计划。正常升级有变更或本次选择时执行 `install.exe --user --replace-preferences --apply <fingerprint>`，随后即使无变更也执行 `install.exe --user --replace-preferences --check`。
-8. 核对同批构建来源、`bridgeforge/bin/sync_memory.exe` 实际 SHA-256 和 `tools.sha256`。仅对验证通过的已安装程序运行 `status`（Windows 使用管道等待退出），只报告是否启用。不得调用 enable、run、schedule，不迁移旧授权、上传、改远端或改计划任务。
+8. **默认开启 Memory，每批一次。** 即使无下游、文件无变化也按 专用源码根 INSTALL.md“开启共享” 运行 `bridgepilot-maintenance.exe memory --dry-run`。只读模式到此为止，缺少同批工具时报告未检查。正常升级按以下规则执行。
+   - 首次或仅授权手动同步时，根据已确认信息或 `gh api user --jq .login` 建议私有仓库。一次说清目标、两代原生 Memory 可共享文件的双向传输及每 15 分钟运行，取得本机授权后执行 `memory --owner OWNER --accept-share`。有效授权不重复问。仓库缺失不擅自创建。
+   - 已自动授权或已授权且有匹配任务时直接执行 `memory`。明确关闭时保持关闭。绑定异常、任务不符、未授权或冲突时保留现场，按安装说明处理，不代选冲突、不覆盖任务。
+   - 用 `memory --check` 复核。分别报告授权、同步、任务及最近一次后台成功时间。未就绪时不能报告共享成功，继续独立项目。
 9. 在新根运行 `bridgepilot-maintenance.exe source --dry-run`。仅在正常升级且新根的 BP 与 BF 均已验证可用、明确预览到旧检出后才执行 `source --apply <fingerprint>`，再以 `source --dry-run` 确认零遗留。只退役旧检出，不复制或合并。异常或失败保留现场、报告具体原因和未完成项，继续不依赖该缺口的项目。不要手工强删。
 
 ## 历史资产处理

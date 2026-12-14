@@ -10,6 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 const ASSETS: &str = include_str!("../forge/installer/assets.toml");
@@ -46,6 +47,19 @@ enum Action {
     Targets(Targets),
     Install(Run),
     Source(Run),
+    /// Complete a BP installation or update after the BF profile check.
+    Memory {
+        #[arg(long, conflicts_with_all=["check","owner"])]
+        dry_run: bool,
+        #[arg(long, conflicts_with = "owner")]
+        check: bool,
+        #[arg(long, requires = "accept_share")]
+        owner: Option<String>,
+        #[arg(long, requires = "owner")]
+        accept_share: bool,
+        #[arg(long, requires = "owner")]
+        device: Option<String>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -54,7 +68,79 @@ fn main() -> Result<()> {
         Action::Targets(args) => report(targets(&root, args), false),
         Action::Source(run) => report(source(&root, run), false),
         Action::Install(run) => report(install(&root, &run), run.check),
+        Action::Memory {
+            dry_run,
+            check,
+            owner,
+            device,
+            ..
+        } => memory(&root, dry_run, check, owner, device),
     }
+}
+
+fn memory(
+    root: &Path,
+    dry: bool,
+    check: bool,
+    owner: Option<String>,
+    device: Option<String>,
+) -> Result<()> {
+    let home = codex_home()?;
+    skill_changes(root, &home, true)?;
+    let exe = safe(&home, "bridgeforge/bin/sync_memory.exe")?;
+    let build = safe(root, ".build/bridgeforge/cargo/release/sync_memory.exe")?;
+    let bytes = read(&build, 128 * LIMIT)?.context("build BF first")?;
+    let input = |file: &str| read(&safe(root, file)?, LIMIT)?.context("missing BF input");
+    let receipt = safe(&home, "bridgeforge/bin/tools.sha256")?;
+    let receipt: Value =
+        serde_json::from_slice(&read(&receipt, LIMIT)?.context("install BF first")?)?;
+    ensure!(
+        receipt["tool.sync_memory"] == sha256(&bytes),
+        "BF receipt mismatch"
+    );
+    let call = |args: &[&str]| -> Result<String> {
+        verify_bytes(&exe, Some(&bytes))?;
+        let timeout = if args[0] == "ensure" { 600 } else { 75 };
+        let out = bridge_utility::run(Command::new(&exe).args(args), &[], timeout)?;
+        ensure!(
+            out.status.success(),
+            "Memory {} failed: {}",
+            args[0],
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+        output_line(out.stdout)
+    };
+    let expected = bridge_utility::tool_identity(
+        &input("source/forge/Cargo.toml")?,
+        &input("source/forge/tools/sync_memory.rs")?,
+    );
+    ensure!(call(&["--identity"])? == expected, "rebuild BF");
+    let status = || -> Result<Value> { Ok(serde_json::from_str(&call(&["status"])?)?) };
+    let mut info = status()?;
+    let mut result = Value::Null;
+    let automatic = info["authorization"] == "automatic"
+        || info["authorization"] == "manual" && info["schedule"]["status"] == "current";
+    if !dry && !check && (automatic || owner.is_some()) {
+        let mut args = vec!["ensure"];
+        if let Some(ref name) = owner {
+            args.extend(["--owner", name, "--accept-share"]);
+        }
+        if let Some(ref name) = device {
+            args.extend(["--device", name]);
+        }
+        result = serde_json::from_str(&call(&args)?)?;
+        info = status()?;
+    }
+    let ready = info["ready"] == true;
+    println!(
+        "{}",
+        json!({"memory":info,"operation":result,"ready":ready})
+    );
+    ensure!(
+        dry || ready,
+        "Memory not ready; see authorization and schedule"
+    );
+    Ok(())
 }
 
 fn query(root: &Path, args: &[&str], input: &[u8]) -> Result<String> {
@@ -436,7 +522,7 @@ fn install(root: &Path, run: &Run) -> Result<Value> {
         "applied"
     };
     let result = json!({"status":status,"skills":SKILLS.map(|(n,_)|n),"changed":changes.len(),"skills_root":home.join("skills"),
-        "changes":files,"fingerprint":fingerprint,"backup":null});
+        "changes":files,"fingerprint":fingerprint,"backup":null,"scope":"skills","memory_check_required":true});
     let mut out = audit.result(result, run, &changes);
     out["review"] = json!(audit.review.keys().collect::<Vec<_>>());
     Ok(out)

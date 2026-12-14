@@ -4,7 +4,7 @@
 
 ## 范围和授权
 
-- [启用方法](../../../INSTALL.md#开启共享)包括个人安装、明确授权、首次同步和可选的定时运行。授权绑定仓库数值 ID、设备标识、本机和配置目录。复制别的电脑或配置目录的授权文件不能直接启用。撤回授权后拒绝后续同步。
+- [启用方法](../../../INSTALL.md#开启共享)区分 BP 默认定时共享和 BF 独立手动启用。BP 在个人环境验证后调用已核实的 BF 工具，首次授权覆盖指定仓库的双向同步与每 15 分钟的任务。授权绑定仓库数值 ID、设备标识、本机和配置目录。复制别的电脑或配置目录的授权文件不能直接启用。撤回授权后拒绝后续同步，升级不重开。
 - 现行范围为用户根目录下 `memories/`、`memories_v2/`。目录名称参考 [Codex 的原生实现](https://github.com/openai/codex/blob/main/codex-rs/memories/read/src/usage.rs)。各自根目录中的 `MEMORY.md`、`memory_summary.md`、`raw_memories.md` 只在本机保留。临时文件、数据库、机器缓存等排除项见源码 `shared`。
 - 发现未知编号的存储目录、链接、路径冲突、不安全的名称或超出限制的数据时停止。单文件最多 32 MiB，共享文件合计最多 96 MiB。保留原始字节意味着其中可能存在私人或项目资料，授权前应先确认共享范围。
 - 只接受用户指定的 `<owner>/bridgeforge-codex-memories`，核实私有性、ID、名称、HTTPS 地址和读写端点。Git 不接收来自项目的路径覆盖。缓存、授权、备份和冲突副本均位于用户配置根的 `bridgeforge/memory/`，不在同步范围内。
@@ -19,6 +19,6 @@
 
 ## 触发与验证
 
-用户手工运行或在明确授权后注册 [Windows 计划任务](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks-create)。使用当前交互账户，每 15 分钟触发。任务从安装位置定位相应配置目录，并用 [任务 XML](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks-query) 核对程序、参数、周期与运行方式。不依赖项目会话启动、Stop Hook 或常驻 worker。
+BP 每批执行一次。`ensure` 绑定本机 Git、gh 的绝对路径，验证私有仓库可写，完成同步后才补建 [Windows 计划任务](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks-create)。旧版仅手动授权且无匹配任务时，先补充定时授权。已存在的任务必须通过 [任务 XML](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks-query) 核验，包括当前账户 SID、交互登录、普通权限、程序、参数及 15 分钟周期。配置不符时停止，不覆盖同名任务。后台入口从安装位置定位配置目录，不依赖项目会话、Stop Hook 或常驻 worker。
 
-`status` 显示已核实提交、最近尝试和各设备最近上传时间。只下载或无变化不会刷新云端的上传时间。注册成功、首次运行成功、两台实机均已验证是三项不同的证据。设备离线、未登录、认证过期或有冲突时可能延迟。
+`status` 分别显示授权、任务、已核实提交、最近尝试和各设备最近上传时间。只下载或无变化不会刷新云端的上传时间。`ready` 表示本机自动同步已验证且任务配置匹配。`state.last_scheduled` 仅由后台入口成功同步时更新。注册成功、后台运行成功、两台实机均已验证是三项不同的证据。设备离线、未登录、认证过期或有冲突时可能延迟。

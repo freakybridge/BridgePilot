@@ -7,7 +7,7 @@ BP 和 BF 用户级安装不保存恢复副本。升级时会退役核验通过�
 1. 从该源码根运行 `install.exe --project <绝对 Git 根> --dry-run`。新项目先由 Agent 依照用户要求确认项目根、名称、目录和版本、构建、发布依据。空白目录需已有初始化授权。不要对工厂执行项目安装。
 2. 按预览核对目标、变化、退役、缺口、唯一性和模板来源。私有同名文件、额外 JSON、旧配置和下载路径、项目专属检查、未知 Hook 或无法辨认的来源都先保留。明确归属再决定如何迁移，保留原文件备份。仅在旧 config、download 确属用户指定的保留目录且已核实读写链路时，在预览、应用和检查中加 `--migrate-runtime`，核对 `moves` 每项。新旧路径冲突时停止。预览不创建目录、构建、安装或获取新提交。
 3. 已获安装或升级授权且无缺口时用原参数去掉 `--dry-run`，增加 `--apply <fingerprint>`。输入变化要重做预览。失败检查回滚和备份，外部并发修改不能用旧副本直接覆盖。用 `--check` 核对全部受管文件。核对新项目根 INSTALL、文档索引、工程目录、版本、构建与发布方式，缺口逐项列明。
-4. 直接执行 `--project` 只维护指定项目。单独使用 `--user` 时默认保留已有偏好。BP 升级（含指定单仓）每批先维护一次个人环境，预览、应用和检查均使用 `--user --replace-preferences`，按 `source/forge/installer/user-agents.md` 统一用户级 `AGENTS.md`。Memory 共享、定时任务和共享范围变更另行授权。
+4. 直接执行 `--project` 只维护指定项目。单独使用 `--user` 时默认保留已有偏好，不启动同步。BP 安装和升级（含指定单仓）每批先维护一次个人环境，预览、应用和检查均使用 `--user --replace-preferences`，按 `source/forge/installer/user-agents.md` 统一用户级 `AGENTS.md`。随后由 BP 默认开启 Memory 共享，首次授权包含每 15 分钟的双向同步。尊重主动关闭，更换仓库或扩大范围须另获授权。
 5. 工具在 `.deps/bridgeforge/bin/`，工厂自用在 `.build/bridgeforge/bin/`。`guard_writes.exe` 服务于写入检查和 Git 敏感检查，`cleanup.exe` 处理产物。不要恢复源码投影、配置账本或工作流驱动。项目 Hook 直接登记在 `.codex/hooks.json`，保留项目归属。个人配置、真实业务数据、Memory 正文和凭据不进入日志。
 
 ## 历史资产处理

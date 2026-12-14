@@ -23,7 +23,7 @@ tempfile = "3"
 fs4 = "1"
 atomicwrites = "0.4.4"
 process-wrap = { version = "11", features = ["std"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_SystemServices", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_SystemServices", "Win32_System_Threading"] }
 tree-sitter = "0.25.10"
 tree-sitter-powershell = "0.26"
 tree-sitter-bash = "0.25"
@@ -31,7 +31,7 @@ sysinfo = { version = "0.38.4", default-features = false, features = ["system"] 
 
 [package]
 name = "bridge-utility"
-version = "0.6.0"
+version = "0.7.0"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true

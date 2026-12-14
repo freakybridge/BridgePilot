@@ -97,6 +97,8 @@
 
 本区归 BridgePilot 仓库维护。安装器只能更新前面的公共区，原样保留本区。
 
+全项目生产代码上限为 4,000 有效行。按默认格式化后的手写源码统计，扣除空行和整行注释，包含共用库和脚本。
+
 ### 项目架构红线
 
 - BP 和 BF 的用户级自有资产统一放在 `<CODEX_HOME>/bridgeforge/`，默认用户目录为 `%USERPROFILE%/.codex`。官方专用检出固定在 `bridgeforge/source/`，其构建和运行产物留在检出内。Codex 原生入口、用户配置及原生 Memory 继续使用各自的原生位置。
@@ -114,7 +116,7 @@
 | 位置 | 职责 |
 |---|---|
 | `source/utility.rs` | 两产品共用的文件、进程、公共区校验和事务工具 |
-| `source/pilot/dispatch.rs`、`skills/` | Codex 原生候选选仓、私有 Skill 安装、专用源码核验与旧检出退役、批量升级与发布 |
+| `source/pilot/dispatch.rs`、`skills/` | Codex 原生候选选仓、私有 Skill 安装、默认开启并核验 Memory 共享、专用源码核验与旧检出退役、批量升级与发布 |
 | `source/forge/installer/` | 资产清单、用户偏好、安装与升级 |
 | `source/forge/tools/` | 写入保护、产物清理、用户自选的原生 Memory 共享 |
 | `source/forge/templates/` | 公共骨架。`skills/` 公开，`internal/` 由流程读取 |
