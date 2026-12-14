@@ -1,23 +1,15 @@
 //! Windows cleanup by verified handles. Never follow a reparse point or change an ACL.
 use anyhow::{Context, Result, ensure};
 use bridge_utility::{
-    check_path, checkout, directory, exit_on_identity, identity, junction, linked, metadata_handle,
-    open_entry, read, safe, sha256, win32,
+    Entry, Sweep as Plan, attempt, check_path, checkout, counts, directory, exit_on_identity,
+    identity, junction, linked, metadata_handle, read, safe, sha256,
 };
 use clap::Parser;
-use serde::Serialize;
 use serde_json::json;
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BTreeSet},
-    env,
-    fs::{self, File},
-    io,
-    os::windows::{fs::MetadataExt, io::AsRawHandle},
+    env, fs,
     path::{Path, PathBuf},
-};
-use windows_sys::Win32::{
-    Foundation::GENERIC_READ, Storage::FileSystem::*, System::IO::OVERLAPPED,
 };
 
 #[derive(Parser)]
@@ -37,138 +29,13 @@ struct Args {
     apply: Option<String>,
 }
 
-type Id = (u32, u64);
-
-#[derive(Debug, Serialize, PartialEq)]
-struct Entry {
-    path: PathBuf,
-    id: Id,
-    directory: bool,
-    len: u64,
-    modified: u64,
-    created: u64,
-    junction: Option<(String, String)>,
-}
-
-impl Entry {
-    fn capture(path: &Path, file: &File) -> Result<Self> {
-        let meta = file.metadata()?;
-        let directory = meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0;
-        ensure!(directory || meta.is_file(), "unsupported object");
-        let junction = if linked(&meta) {
-            ensure!(directory, "file reparse point");
-            Some(junction(file)?)
-        } else {
-            None
-        };
-        Ok(Self {
-            path: path.into(),
-            id: identity(file)?,
-            directory,
-            len: meta.len(),
-            modified: meta.last_write_time(),
-            created: meta.creation_time(),
-            junction,
-        })
-    }
-
-    fn guard(&self) -> Result<File> {
-        let mode = DELETE | FILE_READ_ATTRIBUTES | if self.directory { 0 } else { GENERIC_READ };
-        let file = open_entry(&self.path, mode, FILE_SHARE_READ)?;
-        ensure!(Self::capture(&self.path, &file)? == *self, "entry changed");
-        if !self.directory {
-            let flags = LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY;
-            let mut overlap = OVERLAPPED::default();
-            let handle = file.as_raw_handle();
-            win32(unsafe { LockFileEx(handle, flags, 0, 1, 0, &mut overlap) })
-                .context("active lock")?;
-        }
-        Ok(file)
-    }
-
-    fn remove(&self, file: File) -> Result<()> {
-        check_path(self.path.parent().unwrap())?;
-        let current = Self::capture(&self.path, &metadata_handle(&self.path)?)?;
-        if self.directory && self.junction.is_none() {
-            let same = current.id == self.id && current.junction.is_none();
-            ensure!(same, "directory changed");
-            let empty = fs::read_dir(&self.path)?.next().is_none();
-            ensure!(empty, "directory nonempty");
-        } else {
-            ensure!(current == *self, "file or junction changed");
-        }
-        // Delete this name only. Surviving hard links keep their original attributes.
-        let flags =
-            FILE_DISPOSITION_FLAG_POSIX_SEMANTICS | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
-        bridge_utility::dispose(&file, flags)?;
-        drop(file);
-        let remaining = fs::symlink_metadata(&self.path);
-        let gone = remaining.is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
-        ensure!(gone, "removal unconfirmed");
-        Ok(())
-    }
-}
-
-#[derive(Default, Serialize, PartialEq)]
-struct Counts {
-    files: usize,
-    directories: usize,
-    junctions: usize,
-    bytes: u64,
-}
-
-impl Counts {
-    fn count(&mut self, e: &Entry) {
-        if e.junction.is_some() {
-            self.junctions += 1
-        } else if e.directory {
-            self.directories += 1
-        } else {
-            self.files += 1;
-            self.bytes += e.len
-        }
-    }
-}
-
-#[derive(Default, Serialize)]
-struct Plan {
-    roots: BTreeMap<PathBuf, Id>,
-    evidence: BTreeMap<PathBuf, String>,
-    keep: BTreeSet<PathBuf>,
-    entries: Vec<Entry>,
-    skipped: Skips,
-}
-
-type Skips = BTreeMap<PathBuf, String>;
-
-// Only OS access denial can be partial. Busy objects and changed identities abort cleanup.
-fn attempt<T>(
-    skips: &mut Skips,
-    path: &Path,
-    result: Result<T, impl Into<anyhow::Error>>,
-    allow: bool,
-) -> Result<Option<T>> {
-    match result.map_err(Into::into) {
-        Ok(value) => Ok(Some(value)),
-        Err(e) => {
-            let cause = e.downcast_ref::<io::Error>();
-            if !allow || cause.and_then(io::Error::raw_os_error) != Some(5) {
-                return Err(e).with_context(|| path.display().to_string());
-            }
-            skips.insert(path.into(), e.to_string());
-            Ok(None)
-        }
-    }
-}
-
 fn collect(args: &Args, root: &Path) -> Result<Plan> {
     let mut plan = Plan::default();
     for name in &args.evidence {
         let path = safe(root, name)?;
-        let artifact = |p: &std::ffi::OsStr| {
-            p.eq_ignore_ascii_case(".build") || p.eq_ignore_ascii_case(".runtime")
-        };
-        ensure!(!name.iter().any(artifact), "invalid evidence");
+        let invalid = |p: &str| matches!(p, ".runtime" | ".build");
+        let lower = bridge_utility::slash(name)?.to_ascii_lowercase();
+        ensure!(!lower.split('/').any(invalid), "invalid evidence");
         let bytes = read(&path, 16 << 20)?.context("evidence missing")?;
         ensure!(!bytes.is_empty(), "empty evidence");
         plan.evidence.insert(path, sha256(&bytes));
@@ -203,18 +70,16 @@ fn collect(args: &Args, root: &Path) -> Result<Plan> {
         plan.keep.insert(canonical);
     }
     let image = env::current_exe()?.canonicalize()?;
-    if image.starts_with(&build) {
+    let local = image.starts_with(&build);
+    let allowed = local || image.starts_with(root.join(".deps"));
+    ensure!(allowed, "unexpected cleanup location");
+    if local {
         let bin = image.parent().unwrap();
         for name in ["guard_writes.exe", "cleanup.exe", "tools.sha256"] {
-            let file = safe(bin, name)?;
-            if file.try_exists()? {
-                plan.keep.insert(file);
-            }
+            let path = safe(bin, name)?;
+            plan.keep.extend(path.try_exists()?.then_some(path));
         }
         plan.keep.insert(image);
-    } else {
-        let installed = image.starts_with(root.join(".deps"));
-        ensure!(installed, "unexpected cleanup location");
     }
     for old in ["config", "download"] {
         let legacy = safe(&runtime, old)?;
@@ -226,8 +91,8 @@ fn collect(args: &Args, root: &Path) -> Result<Plan> {
             continue;
         }
         ensure!(path.is_dir(), "invalid artifact root");
-        plan.roots
-            .insert(path.clone(), identity(&metadata_handle(&path)?)?);
+        let id = identity(&metadata_handle(&path)?)?;
+        plan.roots.insert(path.clone(), id);
         if name == ".deps" {
             plan.keep.insert(path);
             continue;
@@ -236,7 +101,8 @@ fn collect(args: &Args, root: &Path) -> Result<Plan> {
         while let Some(dir) = dirs.pop() {
             check_path(&dir)?;
             let nested = dir != runtime && dir != build;
-            let children = attempt(&mut plan.skipped, &dir, fs::read_dir(&dir), nested)?;
+            let listing = fs::read_dir(&dir).map_err(Into::into);
+            let children = attempt(&mut plan.skipped, &dir, listing, nested)?;
             let Some(children) = children else { continue };
             for item in children {
                 let child = item?.path();
@@ -251,7 +117,7 @@ fn collect(args: &Args, root: &Path) -> Result<Plan> {
                     continue;
                 }
                 let protects_child = next.is_some_and(|k| k.starts_with(&child));
-                let handle = metadata_handle(&child);
+                let handle = metadata_handle(&child).map_err(Into::into);
                 let file = attempt(&mut plan.skipped, &child, handle, !protects_child)?;
                 let Some(file) = file else { continue };
                 let entry =
@@ -272,76 +138,6 @@ fn collect(args: &Args, root: &Path) -> Result<Plan> {
     Ok(plan)
 }
 
-impl Plan {
-    fn digest(&self) -> Result<String> {
-        Ok(sha256(&serde_json::to_vec(self)?))
-    }
-
-    fn execute(
-        &self,
-        args: &Args,
-        root: &Path,
-        removed: &mut Counts,
-        skipped: &mut Skips,
-    ) -> Result<()> {
-        let mut anchors = Vec::new();
-        for (path, id) in &self.roots {
-            let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-            let f = open_entry(path, FILE_READ_ATTRIBUTES, share)?;
-            let same = !linked(&f.metadata()?) && identity(&f)? == *id;
-            ensure!(same, "artifact root changed");
-            anchors.push(f);
-        }
-        let mut ids = BTreeMap::<Id, usize>::new();
-        for e in self.entries.iter().filter(|e| !e.directory) {
-            *ids.entry(e.id).or_default() += 1;
-        }
-        for (pid, process) in bridge_utility::processes().processes() {
-            let image = process.exe().and_then(|p| metadata_handle(p).ok());
-            if let Some(id) = image.as_ref().and_then(|f| identity(f).ok()) {
-                ensure!(!ids.contains_key(&id), "active process {pid}");
-            }
-        }
-        // Successful locks and access denials both mark that identity as inspected.
-        let mut guards = BTreeMap::new();
-        for e in &self.entries {
-            if skipped.contains_key(&e.path) || guards.contains_key(&e.id) {
-                continue;
-            }
-            let guard = attempt(skipped, &e.path, e.guard(), true).context("busy or changed")?;
-            if guard.is_some() && ids.get(&e.id).is_some_and(|n| *n > 1) {
-                let share = FILE_SHARE_READ | FILE_SHARE_DELETE;
-                let anchor = open_entry(&e.path, GENERIC_READ, share)?;
-                ensure!(identity(&anchor)? == e.id, "hard link changed");
-                anchors.push(anchor);
-            }
-            guards.insert(e.id, guard);
-        }
-        let locked = collect(args, root)?.digest()?;
-        ensure!(Some(locked) == args.apply, "cleanup inputs changed");
-        let blocked = |path: &Path, skipped: &Skips| {
-            skipped
-                .keys()
-                .any(|s| s.starts_with(path) || path.starts_with(s))
-        };
-        for e in &self.entries {
-            if blocked(&e.path, skipped) {
-                continue;
-            }
-            let file = guards.remove(&e.id).flatten().map_or_else(|| e.guard(), Ok);
-            let result = file.and_then(|f| e.remove(f));
-            if attempt(skipped, &e.path, result, true)?.is_some() {
-                removed.count(e);
-            }
-        }
-        drop((guards, anchors));
-        let remaining = collect(args, root)?;
-        let known = remaining.entries.iter().all(|e| blocked(&e.path, skipped));
-        ensure!(known, "new content preserved");
-        Ok(())
-    }
-}
-
 fn main() -> Result<()> {
     let code = include_bytes!("cleanup.rs");
     exit_on_identity(include_bytes!("../Cargo.toml"), code);
@@ -351,34 +147,30 @@ fn main() -> Result<()> {
     ensure!(reviewed, "review native outputs first");
     let plan = collect(&args, &root)?;
     let hash = plan.digest()?;
-    let mut planned = Counts::default();
-    let mut removed = Counts::default();
-    let mut junctions = Vec::new();
+    let planned = counts(&plan.entries.iter().collect::<Vec<_>>());
+    let mut removed = Vec::new();
     let mut skipped = plan.skipped.clone();
-    for entry in &plan.entries {
-        planned.count(entry);
-        if let Some((target, _)) = &entry.junction {
-            junctions.push(json!({"path":entry.path,"target":target,"action":"remove_link_only"}));
-        }
-    }
+    let link = |e: &Entry| {
+        let (target, _) = e.junction.as_ref()?;
+        Some(json!({"path":e.path,"target":target,"action":"remove_link_only"}))
+    };
+    let junctions: Vec<_> = plan.entries.iter().filter_map(link).collect();
     let mut failure = None;
     let status = if let Some(expected) = &args.apply {
         ensure!(*expected == hash, "preview expired, no deletion");
-        let result = plan.execute(&args, &root, &mut removed, &mut skipped);
+        let result = plan.execute(true, || collect(&args, &root), &mut removed, &mut skipped);
         failure = result.err().map(|e| format!("{e:#}"));
         match failure {
-            Some(_) if removed == Counts::default() => "blocked",
+            Some(_) if removed.is_empty() => "blocked",
             None if skipped.is_empty() => "completed",
             _ => "partial",
         }
     } else {
         "preview"
     };
-    println!(
-        "{}",
-        json!({"status":status,"root":root,"fingerprint":hash,"kept":plan.keep,"planned":planned,
-        "removed":removed,"junctions":junctions,"skipped":skipped,"failure":failure})
-    );
+    let out = json!({"status":status,"root":root,"fingerprint":hash,"kept":plan.keep,"planned":planned,
+        "removed":counts(&removed),"junctions":junctions,"skipped":skipped,"failure":failure});
+    println!("{out}");
     let success = matches!(status, "preview" | "completed");
     ensure!(success, "cleanup incomplete");
     Ok(())

@@ -67,3 +67,4 @@
 | TODO-061 | 2026-12-14 | 由 CLI 独立核查历史资产、处理当次决定并分别报告安装与清理结果 | 进行中 | 原需求 | [需求：BridgePilot V3 · CLI 负责历史资产清理](../1_delivery/upgrade-cleanup/requirements_2026-12-14_cli-cleanup-v3.md) |
 | TODO-062 | 2026-12-14 | V4 升级按清单自动退役骨架原版，修改或未核实的候选询问，取消引用分析 | 待验证 | 原需求 | [需求：BridgePilot V4 · 按历史原版清单退役](../1_delivery/upgrade-cleanup/requirements_2026-12-14_asset-retirement-v4.md) |
 | TODO-063 | 2026-12-14 | V5 修复原版识别并扩展用户目录清理，升级后不留用户级安装恢复副本 | 进行中 | 原需求 | [需求：BridgePilot V5 · 用户目录清理与无长期副本升级](../1_delivery/upgrade-cleanup/requirements_2026-12-14_profile-cleanup-v5.md) |
+| TODO-064 | 2026-12-14 | V6 统一 BP 用户级源码位置，缺失时从官方重建，经核实后退役旧检出 | 进行中 | 原需求 | [需求：BridgePilot V6 · 统一用户级源码位置](../1_delivery/upgrade-cleanup/requirements_2026-12-14_unified-source-v6.md) |

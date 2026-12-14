@@ -1,9 +1,8 @@
 //! Install one project, the factory mirror, or a user profile. The default is a read-only plan.
 use anyhow::{Context, Result, ensure};
-use bridge_utility::{Audit, check_path, dir_id};
 use bridge_utility::{
-    Change, apply, build_id, checked, checkout, codex_home, fingerprint, linked, lock, read, safe,
-    sha256, tool_identity, verify_bytes, verify_sources, write,
+    Audit, Change, apply, build_id, check_path, checked, checkout, codex_home, dir_id, fingerprint,
+    linked, lock, read, safe, sha256, tool_identity, verify_bytes, verify_sources, write,
 };
 use clap::Parser;
 use serde::{Deserialize, Serialize};
@@ -16,14 +15,12 @@ use std::{
 };
 use toml_edit::{DocumentMut, Item};
 
+const CODE: &[u8] = include_bytes!("install.rs");
 const ASSETS: &str = include_str!("assets.toml");
 const MANIFEST: &[u8] = include_bytes!("../Cargo.toml");
 const INPUTS: [(&str, &[u8]); 3] = [
     ("source/forge/Cargo.toml", MANIFEST),
-    (
-        "source/forge/installer/install.rs",
-        include_bytes!("install.rs"),
-    ),
+    ("source/forge/installer/install.rs", CODE),
     ("source/forge/installer/assets.toml", ASSETS.as_bytes()),
 ];
 const LIMIT: u64 = 16 << 20;
@@ -114,9 +111,8 @@ fn relative(root: &Path, file: &Path) -> Result<String> {
     if let Ok(rel) = file.strip_prefix(root) {
         return bridge_utility::slash(rel);
     }
-    let base = root.parent().context("missing profile")?;
-    let rel = bridge_utility::slash(file.strip_prefix(base)?)?;
-    Ok(format!("~/{rel}"))
+    let rel = file.strip_prefix(root.parent().context("missing profile")?)?;
+    Ok(format!("~/{}", bridge_utility::slash(rel)?))
 }
 fn legacy_path(root: &Path, key: &str) -> Result<PathBuf> {
     match key.strip_prefix("~/") {
@@ -155,13 +151,8 @@ impl Asset {
         for (name, (_, hash)) in files.iter() {
             tree.push_str(&format!("{}\n{hash}\n", &name[key.len() + 1..]));
         }
-        if self.history.contains(&sha256(tree.as_bytes())) {
-            return Ok(true);
-        }
-        if key.ends_with("/native-release") {
-            return finished(key, files);
-        }
-        Ok(false)
+        let trusted = self.history.contains(&sha256(tree.as_bytes()));
+        Ok(trusted || key.ends_with("/native-release") && finished(key, files)?)
     }
 }
 
@@ -204,8 +195,7 @@ struct Install {
 }
 
 impl Install {
-    fn new() -> Result<Self> {
-        let args = Args::parse();
+    fn new(args: Args) -> Result<Self> {
         let (source, _) = checkout(&env::current_dir()?)?;
         let root = if let Some(p) = &args.project {
             let (dir, _) = checkout(p)?;
@@ -259,19 +249,12 @@ impl Install {
         for (id, asset) in &self.assets {
             use Mode::*;
             let user = matches!(asset.mode, User | UserTool);
-            let legacy = matches!(
-                asset.mode,
-                Retire | ProfileLegacy | ProjectLegacy | FactoryLegacy
-            );
-            if args.user != user || legacy {
+            let retired = [Retire, ProfileLegacy, ProjectLegacy, FactoryLegacy];
+            if args.user != user || retired.contains(&asset.mode) {
                 continue;
             }
             let binary = matches!(asset.mode, UserTool | Tool);
-            let target = if args.factory && binary {
-                asset.target.replacen(TOOLS, FACTORY, 1)
-            } else {
-                asset.target.clone()
-            };
+            let target = asset.target.replacen(TOOLS, prefix, 1);
             let dest = safe(&self.root, &target)?;
             let before = read(&dest, if binary { LIMIT * 8 } else { LIMIT })?;
             let old = before.as_deref();
@@ -283,54 +266,50 @@ impl Install {
                 let raw =
                     read(&src, LIMIT)?.with_context(|| format!("missing template: {from}"))?;
                 let template = std::str::from_utf8(&raw)?.replace("\r\n", "\n");
-                let digest = sha256(template.as_bytes());
-                let valid = asset.sha256.as_ref() == Some(&digest);
+                let valid = asset.sha256 == Some(sha256(template.as_bytes()));
                 ensure!(valid, "template digest differs: {from}");
                 let text = || std::str::from_utf8(old.unwrap_or_default());
                 let history = &asset.history;
-                let content = match asset.mode {
+                let seeded = dest.ends_with(".gitkeep") && dest.parent().is_some_and(Path::is_dir);
+                match asset.mode {
                     Managed | User => template,
                     Seed if old.is_some() => {
                         let keep = old.map(sha256);
                         plan.record(id, &target, &keep, &keep)?;
                         continue;
                     }
-                    Seed if target.ends_with("/.gitkeep")
-                        && dest.parent().is_some_and(Path::is_dir) =>
-                    {
-                        continue;
-                    }
+                    Seed if seeded => continue,
                     Seed => {
                         let name = self.root.file_name().context("missing project name")?;
                         let project = name.to_str().context("project name")?;
                         template.replace("{{PROJECT_NAME}}", project)
                     }
                     Public => merge_public(text()?, &template, history)?,
+                    Defaults if text()?.is_empty() => template,
                     Defaults => merge_config(text()?, &template)?,
                     Lines => merge_lines(text()?, &template, target == ".gitignore"),
                     Hooks => merge_hooks(text()?, &template, args.factory, history)?,
                     _ => unreachable!(),
-                };
-                content.into_bytes()
+                }
+                .into_bytes()
             };
             let next = sha256(&after);
             if binary {
                 receipt.insert(id, next.clone());
             }
             let prior = old.map(sha256);
-            if prior.as_ref() == Some(&next) {
+            let changed = prior.as_ref() != Some(&next);
+            let custom = asset.mode == User && old.is_some() && !args.replace_preferences;
+            if !changed || custom {
                 plan.record(id, &target, &prior, &prior)?;
+                if changed {
+                    plan.audit.kept.insert(target, "custom preferences".into());
+                }
                 continue;
             }
             if let (Some(data), Some(hash)) = (old, prior.as_ref()) {
-                if asset.mode == User && !args.replace_preferences {
-                    plan.record(id, &target, &prior, &prior)?;
-                    plan.audit.kept.insert(target, "custom preferences".into());
-                    continue;
-                }
-                if (binary && known.get(id) != Some(hash))
-                    || (asset.mode == Managed && !asset.known(hash, data))
-                {
+                let drift = binary && known.get(id) != Some(hash);
+                if drift || asset.mode == Managed && !asset.known(hash, data) {
                     plan.gaps.push(target.clone());
                 }
             }
@@ -413,10 +392,14 @@ impl Install {
             }
             if id == "legacy.profile.skills-link" {
                 let from = root.join(target);
-                let temp = ".bridgeforge-link.retiring";
+                let temp = "bridgeforge/.link.retiring";
                 let to = root.join(temp);
-                if prior.is_none() && !bridge_utility::absent(&to) {
-                    plan.audit.blocked.insert(temp.into(), "occupied".into());
+                let names = [temp, ".bridgeforge-link.retiring"];
+                let exists = |p: &&str| !bridge_utility::absent(&root.join(p));
+                let busy = names.into_iter().find(exists);
+                let reported = |p: &&str| prior.is_none_or(|a| a.blocked.contains_key(*p));
+                if let Some(key) = busy.filter(reported) {
+                    plan.audit.blocked.insert(key.into(), "occupied".into());
                 } else if !bridge_utility::absent(&from) {
                     let step = Relocation::new(from, to, true);
                     plan.moves.extend(plan.audit.checked(target, step));
@@ -473,8 +456,8 @@ impl Install {
         }
         dirs.remove(&codex);
         for p in dirs.into_iter().rev() {
-            let mut written = plan.changes.iter().filter(|c| c.after.is_some());
-            let mut empty = !written.any(|c| c.path.starts_with(&p));
+            let writes = |c: &Change| c.after.is_some() && c.path.starts_with(&p);
+            let mut empty = !plan.changes.iter().any(writes);
             for child in fs::read_dir(&p)? {
                 let file = child?.path();
                 if !plan.audit.empty.contains_key(&file) && !plan.retiring(&file) {
@@ -550,16 +533,13 @@ fn merge_lines(current: &str, template: &str, ignore: bool) -> String {
 }
 
 fn merge_config(current: &str, template: &str) -> Result<String> {
-    if current.is_empty() {
-        return Ok(template.into());
-    }
     let mut doc = current.parse::<DocumentMut>()?;
     let defaults = template.parse::<DocumentMut>()?;
     let empty = Item::Table(toml_edit::Table::new());
     let agents = doc.entry("agents").or_insert(empty);
     let table = agents.as_table_like_mut().context("invalid agents")?;
-    let defaults = &defaults["agents"];
-    let source = defaults.as_table().context("missing agent defaults")?;
+    let agents = &defaults["agents"];
+    let source = agents.as_table().context("missing agent defaults")?;
     let original = table.len();
     for (key, value) in source {
         table.entry(key).or_insert(value.clone());
@@ -571,13 +551,13 @@ fn merge_config(current: &str, template: &str) -> Result<String> {
 }
 
 fn merge_hooks(current: &str, template: &str, factory: bool, history: &[String]) -> Result<String> {
-    let desired: Value = serde_json::from_str(&if factory {
-        template
-            .replace(".deps/", ".build/")
-            .replace(r".deps\\", r".build\\")
-    } else {
-        template.into()
-    })?;
+    let mut data = template.to_owned();
+    if factory {
+        for sep in ["/", r"\\"] {
+            data = data.replace(&format!(".deps{sep}"), &format!(".build{sep}"));
+        }
+    }
+    let desired: Value = serde_json::from_str(&data)?;
     if current.is_empty() {
         return Ok(serde_json::to_string_pretty(&desired)? + "\n");
     }
@@ -750,8 +730,7 @@ impl Plan {
             Some(backup)
         };
         ensure!(unchanged()?, "plan changed before install");
-        let mut moved = Vec::new();
-        let mut pruned = Vec::new();
+        let (mut moved, mut pruned) = (Vec::new(), Vec::new());
         let applied = apply(&self.changes, || {
             for entry in &self.moves {
                 entry.rename(false)?;
@@ -838,6 +817,6 @@ fn execute(setup: &Install) -> Result<Value> {
 }
 
 fn main() -> Result<()> {
-    let setup = Install::new()?;
+    let setup = Install::new(Args::parse())?;
     bridge_utility::report(execute(&setup), setup.args.run.check)
 }

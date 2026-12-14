@@ -1,10 +1,11 @@
 //! Shared filesystem and process operations. Callers own scope, policy and recovery copies.
 use anyhow::{Context, Result, bail, ensure};
 use atomicwrites::{AllowOverwrite, AtomicFile, DisallowOverwrite};
+use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{self, ErrorKind, Read, Write},
     os::windows::{
@@ -17,7 +18,174 @@ use std::{
     thread,
     time::Duration,
 };
-use windows_sys::Win32::Storage::FileSystem::*;
+use windows_sys::Win32::{Foundation::GENERIC_READ, Storage::FileSystem::*};
+
+pub type Id = (u32, u64);
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Entry {
+    pub path: PathBuf,
+    id: Id,
+    pub directory: bool,
+    len: u64,
+    times: (u64, u64),
+    pub junction: Option<(String, String)>,
+}
+
+impl Entry {
+    pub fn capture(path: &Path, file: &File) -> Result<Self> {
+        let meta = file.metadata()?;
+        let directory = meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0;
+        let regular = meta.is_file() && !linked(&meta);
+        ensure!(directory || regular, "unsupported entry");
+        Ok(Self {
+            path: path.into(),
+            id: identity(file)?,
+            directory,
+            len: meta.len(),
+            times: (meta.creation_time(), meta.last_write_time()),
+            junction: linked(&meta).then(|| junction(file)).transpose()?,
+        })
+    }
+
+    fn guard(&self, shared: bool) -> Result<File> {
+        let mode = DELETE | FILE_READ_ATTRIBUTES | if self.directory { 0 } else { GENERIC_READ };
+        let reader = self.directory || shared;
+        let share = if reader { FILE_SHARE_READ } else { 0 };
+        let file = open_entry(&self.path, mode, share)?;
+        ensure!(Self::capture(&self.path, &file)? == *self, "entry changed");
+        if !self.directory {
+            fs4::FileExt::try_lock(&file).context("active lock")?;
+        }
+        Ok(file)
+    }
+
+    fn remove(&self, file: File) -> Result<()> {
+        check_path(self.path.parent().unwrap())?;
+        let current = Self::capture(&self.path, &metadata_handle(&self.path)?)?;
+        if self.directory && self.junction.is_none() {
+            let unchanged = current.id == self.id && current.junction.is_none();
+            let empty = unchanged && fs::read_dir(&self.path)?.next().is_none();
+            ensure!(empty, "changed or nonempty directory");
+        } else {
+            ensure!(current == *self, "file or junction changed");
+        }
+        // Delete this name only. Surviving hard links keep their original attributes.
+        let flags =
+            FILE_DISPOSITION_FLAG_POSIX_SEMANTICS | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
+        dispose(&file, flags)?;
+        drop(file);
+        ensure!(absent(&self.path), "removal unconfirmed");
+        Ok(())
+    }
+}
+
+pub fn counts(entries: &[&Entry]) -> Value {
+    let dirs = entries.iter().filter(|e| e.directory).count();
+    let links = entries.iter().filter(|e| e.junction.is_some()).count();
+    let bytes: u64 = entries.iter().filter(|e| !e.directory).map(|e| e.len).sum();
+    json!({"files":entries.len()-dirs,"directories":dirs-links,"junctions":links,"bytes":bytes})
+}
+
+#[derive(Default, Serialize)]
+pub struct Sweep {
+    pub roots: BTreeMap<PathBuf, Id>,
+    pub evidence: BTreeMap<PathBuf, String>,
+    pub keep: BTreeSet<PathBuf>,
+    pub entries: Vec<Entry>,
+    pub skipped: Skips,
+}
+
+pub type Skips = BTreeMap<PathBuf, String>;
+
+// Only OS access denial can be partial. Busy objects and changed identities abort cleanup.
+pub fn attempt<T>(log: &mut Skips, path: &Path, op: Result<T>, allow: bool) -> Result<Option<T>> {
+    match op {
+        Ok(value) => Ok(Some(value)),
+        Err(e) => {
+            let cause = e.downcast_ref::<io::Error>();
+            if !allow || cause.and_then(io::Error::raw_os_error) != Some(5) {
+                return Err(e).with_context(|| path.display().to_string());
+            }
+            log.insert(path.into(), e.to_string());
+            Ok(None)
+        }
+    }
+}
+
+impl Sweep {
+    pub fn digest(&self) -> Result<String> {
+        Ok(sha256(&serde_json::to_vec(self)?))
+    }
+
+    pub fn execute<'a>(
+        &'a self,
+        partial: bool,
+        collect: impl Fn() -> Result<Self>,
+        removed: &mut Vec<&'a Entry>,
+        skipped: &mut Skips,
+    ) -> Result<()> {
+        let mut anchors = Vec::new();
+        for (path, id) in &self.roots {
+            let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+            let f = open_entry(path, FILE_READ_ATTRIBUTES, share)?;
+            let same = !linked(&f.metadata()?) && identity(&f)? == *id;
+            ensure!(same, "artifact root changed");
+            anchors.push(f);
+        }
+        let mut ids = BTreeMap::<Id, usize>::new();
+        for e in self.entries.iter().filter(|e| !e.directory) {
+            *ids.entry(e.id).or_default() += 1;
+        }
+        use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
+        let info = ProcessRefreshKind::nothing().with_exe(UpdateKind::Always);
+        let system = System::new_with_specifics(RefreshKind::nothing().with_processes(info));
+        for (pid, process) in system.processes() {
+            let image = process.exe().and_then(|p| metadata_handle(p).ok());
+            if let Some(id) = image.as_ref().and_then(|f| identity(f).ok()) {
+                ensure!(!ids.contains_key(&id), "active process {pid}");
+            }
+        }
+        // Successful locks and access denials both mark that identity as inspected.
+        let mut guards = BTreeMap::new();
+        for e in &self.entries {
+            if skipped.contains_key(&e.path) || guards.contains_key(&e.id) {
+                continue;
+            }
+            let guard = attempt(skipped, &e.path, e.guard(partial), partial)?;
+            if guard.is_some() && ids.get(&e.id).is_some_and(|n| *n > 1) {
+                let share = FILE_SHARE_READ | FILE_SHARE_DELETE;
+                let attr = FILE_READ_ATTRIBUTES;
+                let access = if partial { GENERIC_READ } else { attr };
+                let anchor = open_entry(&e.path, access, share)?;
+                ensure!(identity(&anchor)? == e.id, "hard link changed");
+                anchors.push(anchor);
+            }
+            guards.insert(e.id, guard);
+        }
+        let locked = collect()?.digest()?;
+        ensure!(locked == self.digest()?, "cleanup inputs changed");
+        let adjacent = |a: &Path, b: &Path| a.starts_with(b) || b.starts_with(a);
+        let blocked = |p: &Path, s: &Skips| s.keys().any(|k| adjacent(k, p));
+        for e in &self.entries {
+            if blocked(&e.path, skipped) {
+                continue;
+            }
+            let held = guards.remove(&e.id).flatten();
+            let file = held.map_or_else(|| e.guard(partial), Ok);
+            let result = file.and_then(|f| e.remove(f));
+            if attempt(skipped, &e.path, result, partial)?.is_some() {
+                removed.push(e);
+            }
+        }
+        drop((guards, anchors));
+        if partial {
+            let known = collect()?.entries.iter().all(|e| blocked(&e.path, skipped));
+            ensure!(known, "new content preserved");
+        }
+        Ok(())
+    }
+}
 
 pub fn absent(path: &Path) -> bool {
     fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound)
@@ -79,12 +247,9 @@ fn legacy_copy(home: &Path, dir: &Path, pilot: bool, owner: Owner) -> Result<Vec
     let base = std::env::current_dir()?.canonicalize()?;
     for c in rows {
         let p = Path::new(c["path"].as_str().context("missing path")?);
-        let path = if pilot {
-            p.strip_prefix(home).or_else(|_| p.strip_prefix(&base))?
-        } else {
-            p
-        };
-        let key = slash(path)?.to_lowercase();
+        let local = || p.strip_prefix(home).or_else(|_| p.strip_prefix(&base));
+        let rel = if pilot { local()? } else { p };
+        let key = slash(rel)?.to_lowercase();
         let row = if pilot { c } else { &doc["files"][&key] };
         let id = row["id"].as_str().unwrap_or("");
         ensure!(owner(&key, id), "unrecognized backup file");
@@ -255,17 +420,10 @@ impl Audit {
     }
 }
 
-pub fn processes() -> sysinfo::System {
-    use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
-    let info = ProcessRefreshKind::nothing().with_exe(UpdateKind::Always);
-    System::new_with_specifics(RefreshKind::nothing().with_processes(info))
-}
-
 pub fn dispose(file: &File, extra: u32) -> Result<()> {
+    let flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_FORCE_IMAGE_SECTION_CHECK;
     let info = FILE_DISPOSITION_INFO_EX {
-        Flags: FILE_DISPOSITION_FLAG_DELETE
-            | FILE_DISPOSITION_FLAG_FORCE_IMAGE_SECTION_CHECK
-            | extra,
+        Flags: flags | extra,
     };
     let data = std::ptr::from_ref(&info).cast();
     let size = size_of_val(&info) as u32;
@@ -342,8 +500,7 @@ pub fn directory(path: &Path, create: bool) -> Result<PathBuf> {
 
 pub fn git_top(dir: &Path) -> Result<PathBuf> {
     let data = checked(git(dir)?.args(["rev-parse", "--show-toplevel"]), &[], 15)?;
-    let text = std::str::from_utf8(&data)?.trim_end();
-    let top = PathBuf::from(text.replace('/', std::path::MAIN_SEPARATOR_STR));
+    let top = PathBuf::from(output_line(data)?.replace('/', std::path::MAIN_SEPARATOR_STR));
     ensure!(top.is_absolute(), "invalid Git root");
     Ok(top)
 }
@@ -397,18 +554,12 @@ pub fn junction(file: &File) -> Result<(String, String)> {
     };
     let mut data = vec![0u8; 16 * 1024];
     let mut size = 0;
-    win32(unsafe {
-        DeviceIoControl(
-            file.as_raw_handle(),
-            FSCTL_GET_REPARSE_POINT,
-            std::ptr::null(),
-            0,
-            data.as_mut_ptr().cast(),
-            data.len() as u32,
-            &mut size,
-            std::ptr::null_mut(),
-        )
-    })?;
+    let handle = file.as_raw_handle();
+    let op = FSCTL_GET_REPARSE_POINT;
+    let buf = data.as_mut_ptr().cast();
+    let len = data.len() as u32;
+    use std::ptr::{null, null_mut};
+    win32(unsafe { DeviceIoControl(handle, op, null(), 0, buf, len, &mut size, null_mut()) })?;
     data.truncate(size as usize);
     ensure!(data.len() >= 16, "truncated reparse data");
     let tag = u32::from_le_bytes(data[..4].try_into()?);
@@ -419,14 +570,10 @@ pub fn junction(file: &File) -> Result<(String, String)> {
     let aligned = start % 2 == 0 && end % 2 == 0;
     let bounds = word(4) + 8 == data.len() && end <= data.len();
     ensure!(aligned && bounds, "invalid junction");
-    let units = data[start..end]
-        .chunks_exact(2)
-        .map(|s| u16::from_le_bytes([s[0], s[1]]))
-        .collect::<Vec<_>>();
-    let target = String::from_utf16(&units)?;
-    let local = target
-        .strip_prefix(r"\??\")
-        .context("non-local reparse point")?;
+    let words = data[start..end].chunks_exact(2);
+    let words = words.map(|s| u16::from_le_bytes([s[0], s[1]]));
+    let target = String::from_utf16(&words.collect::<Vec<_>>())?;
+    let local = target.strip_prefix(r"\??\").context("non-local junction")?;
     let bytes = local.as_bytes();
     let drive = bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1..3] == *b":\\";
     ensure!(drive, "volume mount or non-local target");
@@ -441,13 +588,13 @@ pub fn identity(f: &File) -> io::Result<(u32, u64)> {
 
 pub fn retirement_file(path: &Path) -> Result<File> {
     check_path(path)?;
-    let mode = windows_sys::Win32::Foundation::GENERIC_READ | DELETE;
-    let handle = open_entry(path, mode, 0)
-        .with_context(|| format!("busy or changed: {}", path.display()))?;
+    let mode = GENERIC_READ | DELETE;
+    let why = || format!("busy or changed: {}", path.display());
+    let handle = open_entry(path, mode, 0).with_context(why)?;
     let meta = handle.metadata()?;
     ensure!(!linked(&meta) && meta.is_file(), "not a regular file");
-    let links = file_info(&handle)?.nNumberOfLinks;
-    ensure!(links == 1, "multiple hard links");
+    let info = file_info(&handle)?;
+    ensure!(info.nNumberOfLinks == 1, "multiple hard links");
     Ok(handle)
 }
 
@@ -504,7 +651,7 @@ pub fn verify_bytes(path: &Path, expected: Option<&[u8]>) -> Result<()> {
 
 // Never truncate or unlink an existing entry. Windows removes our new lock on close.
 pub fn profile_lock(home: &Path) -> Result<File> {
-    let path = safe(home, ".bridgepilot-install.lock")?;
+    let path = safe(home, "bridgeforge/.install.lock")?;
     let flags = FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true).share_mode(0);
@@ -545,11 +692,7 @@ impl Change {
 
     fn set(&self, from: &Option<Vec<u8>>, to: &Option<Vec<u8>>) -> Result<()> {
         if let Some(data) = to {
-            let mode = if from.is_none() {
-                DisallowOverwrite
-            } else {
-                AllowOverwrite
-            };
+            let mode = from.as_ref().map_or(DisallowOverwrite, |_| AllowOverwrite);
             AtomicFile::new(write_path(&self.path)?, mode)
                 .write(|file| -> Result<()> {
                     file.write_all(data)?;
@@ -575,18 +718,16 @@ pub fn apply(changes: &[Change], check: impl FnOnce() -> Result<()>) -> Result<(
     let mut written = 0;
     let result = (|| {
         for c in changes {
-            if c.before.is_none() {
-                let mut parents = Vec::new();
-                for p in c.path.ancestors().skip(1) {
-                    if p.try_exists()? {
-                        break;
-                    }
-                    parents.push(p);
+            let mut parents = Vec::new();
+            for p in c.path.ancestors().skip(1) {
+                if c.before.is_some() || p.try_exists()? {
+                    break;
                 }
-                for parent in parents.into_iter().rev() {
-                    fs::create_dir(parent)?;
-                    created.push(parent);
-                }
+                parents.push(p);
+            }
+            for parent in parents.into_iter().rev() {
+                fs::create_dir(parent)?;
+                created.push(parent);
             }
             c.set(&c.before, &c.after)?;
             written += 1;
@@ -617,20 +758,16 @@ pub fn apply(changes: &[Change], check: impl FnOnce() -> Result<()>) -> Result<(
 pub fn run(command: &mut Command, input: &[u8], seconds: u64) -> Result<Output> {
     use process_wrap::std::{CommandWrap, CreationFlags, JobObject, JobObjectChild, KillOnDrop};
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let pipe = Stdio::piped;
+    command.stdin(pipe()).stdout(pipe()).stderr(pipe());
     let mut wrap = CommandWrap::from(std::mem::replace(command, Command::new("")));
-    wrap.wrap(CreationFlags(CREATE_NO_WINDOW))
-        .wrap(KillOnDrop)
-        .wrap(JobObject);
+    let flags = CreationFlags(CREATE_NO_WINDOW);
+    wrap.wrap(flags).wrap(KillOnDrop).wrap(JobObject);
     let mut child = wrap.spawn()?;
-    let job = (child.as_ref() as &dyn std::any::Any)
-        .downcast_ref::<JobObjectChild>()
-        .context("expected Windows job")?
-        .job_handle()
-        .clone();
+    let any = child.as_ref() as &dyn std::any::Any;
+    let job_child = any.downcast_ref::<JobObjectChild>();
+    let group = job_child.context("missing job")?;
+    let job = group.job_handle().clone();
     let mut stdin = child.stdin().take().context("stdin")?;
     let stdout = child.stdout().take().context("stdout")?;
     let stderr = child.stderr().take().context("stderr")?;
@@ -667,41 +804,33 @@ pub fn run(command: &mut Command, input: &[u8], seconds: u64) -> Result<Output> 
 
 pub fn read_limited(stream: impl Read, limit: u64) -> Result<Vec<u8>> {
     let mut data = Vec::new();
-    let bound = limit.saturating_add(1);
-    stream.take(bound).read_to_end(&mut data)?;
+    let end = limit.saturating_add(1);
+    stream.take(end).read_to_end(&mut data)?;
     ensure!(data.len() as u64 <= limit, "input exceeds limit");
     Ok(data)
 }
 
 pub fn output_line(bytes: Vec<u8>) -> Result<String> {
-    let mut text = String::from_utf8(bytes)?;
-    text.truncate(text.trim_end_matches(['\r', '\n']).len());
-    Ok(text)
+    let text = String::from_utf8(bytes)?;
+    Ok(text.trim_end_matches(['\r', '\n']).into())
 }
 
 pub fn git_label(name: &str, max: usize) -> bool {
     let valid = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
-    (1..=max).contains(&name.len())
-        && !name.starts_with('-')
-        && !name.ends_with('-')
-        && name.bytes().all(valid)
+    let hyphen = name.starts_with('-') || name.ends_with('-');
+    !hyphen && (1..=max).contains(&name.len()) && name.bytes().all(valid)
 }
 
 pub fn git(root: &Path) -> Result<Command> {
-    for key in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_COMMON_DIR",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    ] {
-        ensure!(std::env::var_os(key).is_none(), "Git override: {key}");
+    let roots = ["DIR", "WORK_TREE", "COMMON_DIR", "INDEX_FILE"];
+    let stores = ["OBJECT_DIRECTORY", "ALTERNATE_OBJECT_DIRECTORIES"];
+    for name in roots.into_iter().chain(stores) {
+        let key = format!("GIT_{name}");
+        ensure!(std::env::var_os(&key).is_none(), "Git override: {key}");
     }
     let mut cmd = Command::new("git");
-    cmd.current_dir(root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0");
+    let settings = [("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0")];
+    cmd.current_dir(root).envs(settings);
     Ok(cmd)
 }
 

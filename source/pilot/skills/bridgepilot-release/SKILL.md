@@ -13,7 +13,7 @@ argument: 可重复 --project <项目名、绝对路径或完整仓库地址>
 
 从允许管理所选项目的主对话运行，逐仓明确使用目标 Git 根及其项目指令。当前对话若受另一个项目的写入保护约束，保留该项并说明需要的执行上下文。不得停用 Hook、借脚本绕过限制或把发现结果视为跨项目通行证。
 
-1. 核对专用 BP 源码根（默认 `~/.bridgepilot-source`）、真实 Git 根、唯一官方 origin `https://github.com/freakybridge/BridgePilot.git` 和干净 main。读取此根 INSTALL.md 的“BP 批量维护”。从该根运行 `.build/bridgepilot/cargo/release/bridgepilot-maintenance.exe install --check`，工具或入口不匹配时报告缺口。不能把当前业务仓库当作 BP 根。
+1. 用户根取 `CODEX_HOME`，未设置时取 `%USERPROFILE%\.codex`。只使用 `<用户根>\bridgeforge\source`。核对真实 Git 根、唯一官方 origin `https://github.com/freakybridge/BridgePilot.git`、干净 main 和该根 INSTALL.md。用该根的 `.build/bridgepilot/cargo/release/bridgepilot-maintenance.exe` 先执行 `source --check`、`install --check`。源码、工具或入口缺失时报告需要先单独升级，不克隆、不回退旧路径、不清理。
 2. 按 INSTALL 的“原生项目发现”调用 Codex `list_projects`，逐个传入本机 Git 根和对应标签（`--candidate`、`--label`），携带原始限制，用同一工具的 `targets` 核实。列表不可用则停止，不补登记、不扫描磁盘或读取个人清单。列出拒绝及未选原因，仅考虑 `matched`。同名或多副本请用户选择唯一根，不能自动选择或替补。
 3. 先只读核实各项目原生发布条件、分支、仓库和发布目标。无指定范围时列出合格项目、真实根、分支和实际目标，等待用户明确确认本批范围，未答不发布。用户已明确指定且身份唯一时不重复确认。范围缩小时用所选实际根重新选仓。固定选择、身份及 `batch_hash`。空集不发布。
 

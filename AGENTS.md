@@ -99,6 +99,8 @@
 
 ### 项目架构红线
 
+- BP 和 BF 的用户级自有资产统一放在 `<CODEX_HOME>/bridgeforge/`，默认用户目录为 `%USERPROFILE%/.codex`。官方专用检出固定在 `bridgeforge/source/`，其构建和运行产物留在检出内。Codex 原生入口、用户配置及原生 Memory 继续使用各自的原生位置。
+- 首次安装或常规升级缺少专用检出时从官方 main 重建，不得用开发仓、目录联接或旧目录替代。旧路径只允许用于首次切换及经验证的退役，不得重新创建。禁止在用户主目录或 Codex 根新增散落的骨架文件和目录。
 - 每次落地前说明改动属于产品、自身配置还是文档，属于通用还是工厂专属，是否涉及版本和 CHANGELOG，以及是否同步工厂自用镜像。
 - 公共 AGENTS 与下游模板以 `source/forge/templates/` 为准。BF 用户偏好的唯一来源是 `source/forge/installer/user-agents.md`。私有批量入口、业务规则和工厂约束不放入通用模板。
 - 以 `source/forge/installer/assets.toml` 的稳定 ID、显式目标、单一归属策略、来源和可信历史摘要界定分发。禁止用通配符认领文件。Skill 或角色增删改名同步清单、引用和镜像。默认预览、`--dry-run` 和 `--check` 均零写入。写前重新核对指纹，未知归属和漂移保留并停止，写后校验，失败按本次写集回滚。
@@ -112,7 +114,7 @@
 | 位置 | 职责 |
 |---|---|
 | `source/utility.rs` | 两产品共用的文件、进程、公共区校验和事务工具 |
-| `source/pilot/dispatch.rs`、`skills/` | Codex 原生候选选仓、私有 Skill 安装、批量升级与发布 |
+| `source/pilot/dispatch.rs`、`skills/` | Codex 原生候选选仓、私有 Skill 安装、专用源码核验与旧检出退役、批量升级与发布 |
 | `source/forge/installer/` | 资产清单、用户偏好、安装与升级 |
 | `source/forge/tools/` | 写入保护、产物清理、用户自选的原生 Memory 共享 |
 | `source/forge/templates/` | 公共骨架。`skills/` 公开，`internal/` 由流程读取 |

@@ -159,8 +159,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Factory update failed' }
 
 **用户级安装完成后不保存恢复副本。** BP 私有 Skill 和 BF 用户级工具更新时，仅在内存中保存本次写入前的内容。命令执行失败会尝试回滚，外部并发改动不会被旧内容覆盖。成功后不能通过安装器撤销。进程被强制终止或断电会丢失内存中的回滚数据，应重新预览并核对差异。用户级 `backup` 为 `null`。此规则不改变 Memory 共享自己的冲突处理与恢复数据。
 
-- BP 处理 `bridgepilot/`，BF 处理 `bridgeforge/install/`。两者按各自的恢复清单、登记路径和文件摘要核验历史安装副本，退役符合条件的副本、空闲旧安装锁和可确认的空目录。缺件、混入其他文件、修改、联接和占用会阻止相应操作。新安装使用关闭时删除的临时锁。
-- 默认用户目录为 `%USERPROFILE%\.codex` 时，BF 还检查主目录的 `.bridgeforge-codex`、`bridgeforge-source`、`.bridgeforge-source`。主目录项在删除清单和选择中以 `~/` 开头。仓库及未确认归属的文件不会自动删除。自定义 `CODEX_HOME` 时不扩展到其父目录。现用 `.bridgepilot-source` 仍用于构建和升级。
+- BP 处理 `bridgepilot/`，BF 处理 `bridgeforge/install/`。两者按各自的恢复清单、登记路径和文件摘要核验历史安装副本，退役符合条件的副本、空闲旧安装锁和可确认的空目录。缺件、混入其他文件、修改、联接和占用会阻止相应操作。新安装在 `bridgeforge/` 内使用关闭时删除的临时锁。
+- 默认用户目录为 `%USERPROFILE%\.codex` 时，BF 还检查主目录的 `.bridgeforge-codex`、`bridgeforge-source`、`.bridgeforge-source`。主目录项在删除清单和选择中以 `~/` 开头。仓库及未确认归属的文件不会自动删除。自定义 `CODEX_HOME` 时不扩展到其父目录。现行专用检出 `bridgeforge/source/` 与 `bridgeforge/bin/`、`bridgeforge/memory/` 分开保护。
 - 通用的 `bin`、`scripts`、`.cache` 和 `backups` 仅在能核实旧资产且清理后为空时退役。`moves` 中 `link=true` 表示登记过的失效目录联接。只移除联接本身，不遍历目标。目标仍存在、目标无法核实或临时路径冲突时保留并报告。
 
 **项目和工厂安装**在写入前将被替换和删除的文件及 `restore.json` 保存到目标的 `.runtime/bridgeforge/install/backup-*`。命令失败先读回状态，核对自动回滚是否完整。若进程中断，用该次备份中的文件路径、改前和改后哈希逐个比对。只有仍等于该次写入结果的文件才可在授权后还原，创建项只删除本次创建且未再变动的文件。遇到并发改动保留现场。不要整体回滚 Git、覆盖其他用户文件或修改权限。
@@ -174,13 +174,48 @@ BP 使用两个私有 Skill。批量工作从允许访问这批项目的主对�
 ### 安装和恢复
 
 1. 如果使用过旧版总管，先核对在途任务。新版本不接管旧任务、数据库、心跳或安装目录。先经用户授权备份并移出旧用户级 `bridgepilot`、`bridgepilot-update`、`bridgepilot-git-sync`、`bridgepilot-cleanup` Skill 目录，逐个核对确属旧版再操作。保留原始资料。不要把旧版与新版同时当作有效入口。
-2. 首次安装时由用户在独立 PowerShell 窗口、已有项目目录之外将官方仓库的 `main` 检出到空目录。默认目录如下，使用其他位置时明确告诉 Agent。只从已包含新 `source/pilot/dispatch.rs` 和 `source/forge/installer/` 的版本安装。已有检出先核对官方 origin、真实根目录、干净的 main 分支，再从该来源获取并仅快进到 `origin/main`。遇到分叉、本地改动、多个来源或来源不符应停止，保留现场。
+2. 用户根取 `CODEX_HOME`，未设置时取 `%USERPROFILE%\.codex`。唯一专用源码根是用户根下的 `bridgeforge\source`。从已安装的新版 `$bridgepilot-update` 正常升级时，入口会在源码缺失时引导 Git 重建，无需先还原旧检出。全新安装或旧 Skill 无法启动时，从其他仓库之外的 PowerShell 运行以下步骤。只读预览不执行此段。
 
 ```powershell
-git clone --branch main https://github.com/freakybridge/BridgePilot.git "$env:USERPROFILE\.bridgepilot-source"
-if ($LASTEXITCODE -ne 0) { throw 'BP clone failed' }
-Set-Location -LiteralPath "$env:USERPROFILE\.bridgepilot-source" -ErrorAction Stop
+$ErrorActionPreference = 'Stop'
+$profileRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
+if ($profileRoot -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') { throw 'Absolute CODEX_HOME required' }
+$forgeRoot = Join-Path $profileRoot 'bridgeforge'
+$src = Join-Path $forgeRoot 'source'
+$origin = 'https://github.com/freakybridge/BridgePilot.git'
+$resolved = git ls-remote --get-url $origin
+if ($LASTEXITCODE -or $resolved -cne $origin) { throw 'Unexpected Git URL rewrite' }
+for ($part = [IO.DirectoryInfo]::new($src); $part; $part = $part.Parent) {
+    if ($part.Exists -and ($part.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Linked path' }
+    if ($part.FullName -ne $src -and (Test-Path -LiteralPath (Join-Path $part.FullName '.git'))) { throw 'Nested checkout' }
+}
+if (-not (Test-Path -LiteralPath $src)) {
+    [IO.Directory]::CreateDirectory($forgeRoot) | Out-Null
+    git clone --branch main $origin $src
+    if ($LASTEXITCODE) { throw 'BP clone failed' }
+}
+Set-Location -LiteralPath $src
+$top = git rev-parse --show-toplevel
+if ($LASTEXITCODE -or [IO.Path]::GetFullPath($top) -ne [IO.Path]::GetFullPath($src)) { throw 'Wrong Git root' }
+$remote = git remote
+if ($LASTEXITCODE -or (@($remote) -join ',') -cne 'origin') { throw 'Unexpected remote' }
+$fetch = git remote get-url --all origin
+if ($LASTEXITCODE -or (@($fetch) -join ',') -cne $origin) { throw 'Unexpected origin' }
+$push = git remote get-url --push --all origin
+if ($LASTEXITCODE -or (@($push) -join ',') -cne $origin) { throw 'Unexpected push URL' }
+$branch = git symbolic-ref --quiet HEAD
+if ($LASTEXITCODE -or $branch -ne 'refs/heads/main') { throw 'Expected main' }
+$dirty = git status --porcelain=v2 -uall
+if ($LASTEXITCODE -or $dirty) { throw 'Review local changes' }
+git fetch --no-tags origin refs/heads/main
+if ($LASTEXITCODE) { throw 'Fetch failed' }
+$revision = git rev-parse FETCH_HEAD
+if ($LASTEXITCODE -or $revision -ne (git rev-parse origin/main)) { throw 'Unexpected remote state' }
+git merge --ff-only $revision
+if ($LASTEXITCODE -or $revision -ne (git rev-parse HEAD)) { throw 'Cannot fast-forward' }
 ```
+
+拒绝路径中的联接、符号链接和冲突文件。禁止将其他源码仓库、分叉、存在本地修改或来源不明的目录当作可覆盖的安装路径。如果克隆被中断，保留现场并报告。不要 reset、stash、手工清空或回退到用户主目录重新克隆。
 
 3. 固定本轮完整提交并核对 `HEAD` 等于 `origin/main`。首次构建可由 Cargo 按锁文件下载缺少的依赖。每条命令失败都要停止，不能沿用旧程序。
 
@@ -194,13 +229,42 @@ $bp.review
 & .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe install --apply $bp.fingerprint
 if ($LASTEXITCODE -ne 0) { throw 'BP install failed' }
 & .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe install --check
+if ($LASTEXITCODE) { throw 'BP skill verification failed' }
+& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe source --check
+if ($LASTEXITCODE) { throw 'BP source verification failed' }
 ```
 
 BP 维护两个私有 Skill（`bridgepilot-update`、`bridgepilot-release`），退役旧版空锁 `skills/.bridgepilot.lock`，非空则报告用户决定。校验根 Cargo 清单、锁文件、BP 源码和 Skill，安装时只替换可由本检出同路径历史证明的旧版。安装前阅读[用户级恢复限制](#恢复与换机)，核对 `changes`、`empty` 以及 `blocked`。`install --check` 核对两个 Skill 并报告锁状态。校验成功后在新会话检查两个入口。维护工具留在源码根的 `.build/`，不安装常驻程序。
 
 ### 旧版首次切换
 
-BP 10 起，`targets` 不再依赖个人仓库清单。旧入口若先报 `repositories.txt missing`，无需创建空文件或补登记。取得本机更新授权后先在专用检出核实唯一官方来源、真实 Git 根、干净 main。按上一节安全快进到包含新入口的正式提交（不使用未发布的开发树），再从新提交直接执行第 3 步。检查两个私有 Skill 的安装结果，加载新版升级 Skill，从“原生发现”接续本次原始限制。若原任务处于暂停状态，须先取得恢复指令。
+在新根执行 `bridgepilot-maintenance.exe source --check` 核验入口、官方检出与当前提交。批量发布到此为止，不运行后续退役步骤。正常升级按[升级 Skill](source/pilot/skills/bridgepilot-update/SKILL.md)保持原有选仓范围，按[准备 BF](#准备-bf)锁定构建，并先验证本次 BF 用户级安装及工具身份。
+
+默认用户目录的旧专用检出是 `%USERPROFILE%\.bridgepilot-source`。旧版入口可能已在旧位置快进并安装两个新版 Skill。此时退出旧目录，重读新版升级入口，在新位置完成上述安装，继续同一次请求。不要移动、复制或合并旧检出，不创建兼容链接。若旧入口在更新之前因目录缺失而无法启动，直接按本页[安装和恢复](#安装和恢复)从官方重建。自定义 `CODEX_HOME` 不自动处理默认用户主目录的旧检出。
+
+```powershell
+$tool = '.\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe'
+& $tool source --check
+if ($LASTEXITCODE) { throw 'Source verification failed' }
+$old = & $tool source --dry-run | ConvertFrom-Json
+if ($LASTEXITCODE) { throw 'Preserve old checkout and review' }
+$old
+```
+
+只有 `planned` 且核对 `source`、`commit`、`retire`、`prior` 和条目数均符合本次目标后，才从新根执行下段。预览或 `current` 跳过。该命令只允许退役固定旧检出。`source --check` 只核对现行工作根和入口，旧目录状态以 `source --dry-run` 为准。当前 `source --help` 还会列出共用的 `--retire`、`--preserve`，此子命令明确拒绝这两个逐文件参数。
+
+```powershell
+if ($old.status -eq 'planned') {
+    & $tool source --apply $old.fingerprint
+    if ($LASTEXITCODE) { throw 'Check the reported retirement result' }
+    $after = & $tool source --dry-run | ConvertFrom-Json
+    if ($LASTEXITCODE -or $after.status -ne 'current') { throw 'Review remaining source' }
+}
+```
+
+旧检出及其中可重建的构建缓存、旧运行产物会直接删除，成功后无恢复副本。先关闭旧程序。遇到本地提交、未提交修改、未识别文件、其他工作树、目录联接或占用时停止退役并报告。若执行中断，不得推断旧目录已删除，按实际残留核查，不影响独立的新检出。
+
+BP 10 起，`targets` 不再依赖个人仓库清单。提示 `repositories.txt missing` 时按上述步骤安装，不创建空名单，不补登记。
 
 BP 安装命令的 `review` 返回相对路径列表。每次检查只报告旧 `.runtime/keep-config/repositories.txt` 路径，不解析内容，不参与选仓。发现时只问“退役 / 保留”，无答复和保留均不动，下次重问。将选择原样传给 `bridgepilot-maintenance.exe install --dry-run`，例如 `--preserve .runtime/keep-config/repositories.txt`。选择退役时改用 `--retire`。复查预览后以同样选择和最新 `--apply <fingerprint>` 应用，随后去掉选择执行 `install --check`。只有明确选择退役才读取旧清单的原始字节用于摘要与本次回滚。链接、权限或归属不明时保留并报告。不得删除父目录、生成替代名单或将历史地址写入其他配置。只读预览和发布均不执行退役。
 

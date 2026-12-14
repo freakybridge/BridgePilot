@@ -4,6 +4,8 @@ delivery_layout: flat
 
 # BridgePilot Documents
 
+- [BridgePilot V6 · 统一用户级源码位置](1_delivery/upgrade-cleanup/requirements_2026-12-14_unified-source-v6.md)（TODO-064，3,500 行，隔离验证及工厂检查通过，用户现场待验证）。
+
 - [BridgePilot V5 · 用户目录清理与无长期副本升级](1_delivery/upgrade-cleanup/requirements_2026-12-14_profile-cleanup-v5.md)（TODO-063，3,498 行，隔离测试及工厂镜像通过，用户现场待验证）。
 
 - [BridgePilot V4 · 按历史原版清单退役](1_delivery/upgrade-cleanup/requirements_2026-12-14_asset-retirement-v4.md)（TODO-062，3,323 行，隔离测试及工厂镜像检查通过，真实环境待验证）。

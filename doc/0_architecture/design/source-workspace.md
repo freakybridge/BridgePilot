@@ -4,12 +4,18 @@
 
 | 源文件 | 程序或库 | 职责 |
 |---|---|---|
-| [source/utility.rs](../../../source/utility.rs) | `bridge-utility` | 路径及链接核对、SHA-256、构建身份、锁、原子替换与回滚、子进程树和超时、退役决定与状态、普通清理的进程查询、Memory 指定任务校验 |
-| [pilot/dispatch.rs](../../../source/pilot/dispatch.rs) | `bridgepilot-maintenance` | `targets` 核对原生候选根、接入证据与推送目标，`install` 维护两个私有 Skill，处理旧锁及用户选择退役的旧清单 |
+| [source/utility.rs](../../../source/utility.rs) | `bridge-utility` | 路径及链接核对、SHA-256、构建身份、锁、原子替换与回滚、子进程树和超时、退役决定与状态、普通清理与旧检出退役共用的文件身份、占用和句柄校验，Memory 指定任务校验 |
+| [pilot/dispatch.rs](../../../source/pilot/dispatch.rs) | `bridgepilot-maintenance` | `targets` 核对原生候选根、接入证据与推送目标，`install` 维护两个私有 Skill 和历史安装资料，`source` 核验新源码并退役可重建的旧检出 |
 | [forge/installer/install.rs](../../../source/forge/installer/install.rs) | `install` | 依据 [assets.toml](../../../source/forge/installer/assets.toml) 在工厂、项目或用户级预览、安装、升级并处理历史资产 |
 | [tools/guard_writes.rs](../../../source/forge/tools/guard_writes.rs) | `guard_writes` | 两个项目级 Hook，暂存与待推历史的同源敏感检查 |
 | [tools/cleanup.rs](../../../source/forge/tools/cleanup.rs) | `cleanup` | 运行与构建产物预览、保留、占用核验、按句柄删除 |
 | [tools/sync_memory.rs](../../../source/forge/tools/sync_memory.rs) | `sync_memory` | 已获授权的用户级原生 Memory 共享、冲突及中断恢复 |
+
+## 用户资产根
+
+默认根是 `%USERPROFILE%/.codex/bridgeforge`，显式配置时使用 `<CODEX_HOME>/bridgeforge`。官方检出位于 `source/`，与 `bin/` 和可选的 `memory/` 并列。两个私有 Skill 仍安装到 Codex 原生目录。构建及运行资料保留在专用检出内部，开发仓独立保留。用户级安装锁和退役联接的暂存路径也在统一根内。
+
+源码缺失时，由升级入口先使用原生 Git 从官方 main 重建。新的 BP 程序校验规范位置、来源、版本和两个私有入口。默认用户目录下，只有新检出可用且旧检出能安全退役，才从新根按指纹直接删除旧检出。这个过程不搬迁旧文件。用户级安装器按明确的登记路径清理，不将 `bridgeforge/source` 交给历史资产清理。发布入口不重建或退役源码。
 
 ## 调用关系
 
