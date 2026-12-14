@@ -119,20 +119,25 @@ if ($LASTEXITCODE -ne 0) { throw 'User install failed' }
 
 ### 开启共享
 
-每台电脑都要安装上述组件并单独授权。仅限用户明确允许向该私有仓库传送两代原生 Memory 目录中的可共享文件。同步内容可能包含工作资料。使用已登录 github.com 的 GitHub CLI、Git 和用户确认的私有 `<owner>/bridgeforge-codex-memories` 仓库，使用 main。请勿把凭据写进参数或仓库。所有设备切换前先停用旧同步器，保留原有数据和远端历史。核对未运行旧 worker、旧用户 Hook 或第三方同步程序。
+**BP 首次安装和升级均自动开启共享，无需逐台确认。** 新设备使用 Git 和已登录 `freakybridge` 的 GitHub CLI，将 `memories/` 和 `memories_v2/` 中的[可共享文件](doc/0_architecture/design/codex-native-memory-sync.md#范围和授权)与私有仓库 `freakybridge/bridgeforge-codex-memories` 的 main 分支双向同步。文件可能包含工作资料。先核对没有旧 worker、用户 Hook 或第三方程序同时同步这些目录。请勿把凭据写进参数或仓库。
 
-**BP 默认开启，每 15 分钟同步一次。** 在已核实的专用源码根运行下列预览。程序核对 BP Skill、BF 同批成品、安装摘要与构建身份。只读预览和检查不联网、不写入，不能证明远端可用。
+在已核实的专用源码根运行下列预览。程序核对 BP Skill、BF 同批成品、安装摘要与构建身份。只读预览和检查不联网、不写入，不能证明远端可用。
 
 ```powershell
 & .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory --dry-run
 if ($LASTEXITCODE) { throw 'Memory preview failed' }
 ```
 
-根据 `memory.authorization` 选择一次操作。
+正常安装或升级时，除已主动关闭的设备外，每批执行一次以下命令。只读请求到预览为止。
 
-1. `unconfigured` 或 `manual` 且没有已核实的任务时，先确认私有仓库和本机持续双向传输授权。可用 `gh api user --jq .login` 建议 OWNER，不自动建仓。授权后执行 `& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory --owner OWNER --accept-share`。设备名默认用计算机名，格式不符时自动派生。重名时用 `--device PC02` 指定唯一标识。未获授权时不传输，报告待授权。
-2. `automatic` 或 `manual` 且已有匹配任务时执行 `& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory`。自动模式会补建丢失的任务。先验证私有仓库可写和首轮同步结果，再注册或复用任务。工具记录 Git 和 gh 的绝对路径，失效时由升级重新查找。同名任务配置不符、设备绑定异常或旧触发器仍在时停止并核对。
-3. `disabled` 保持关闭。用户主动撤回后，必须重新明确授权才能用下方 BF 的 `enable` 恢复原绑定。更换仓库或扩大共享范围需另获授权。
+```powershell
+& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory
+if ($LASTEXITCODE) { throw 'Memory setup failed' }
+```
+
+1. 新设备、旧版从未配置及仅手动同步的设备自动校验账号、仓库身份、私有性和写权限。账号不符、仓库缺失或不可写时停止共享，不建仓、不切换目标。设备名默认取计算机名，格式不符时自动派生。重名时可通过 `memory --owner freakybridge --accept-share --device PC02` 指定唯一标识。
+2. 同步成功后自动注册或复用每 15 分钟的计划任务。已有自动绑定沿用原仓库，任务丢失时补建。工具记录 Git 和 gh 的绝对路径，失效时由升级重新查找。同名任务配置不符、设备绑定异常或旧触发器仍在时停止并核对。
+3. `disabled` 保持关闭。用户主动撤回后，只有明确要求恢复时才用下方 BF 的 `enable` 恢复原绑定。更换仓库或扩大共享范围需另获授权。
 
 检查退出码。失败时保留现场，冲突按下文处理后重跑 `& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory`。最后执行 `& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory --check`，仅退出码为零且 `ready=true` 表示同步已核实、任务配置已就绪。`memory.state.last_scheduled` 是最近一次后台入口成功时间（Unix 秒），为空表示尚无成功记录。安装完成时无需等待下一个周期，不能将任务注册当作后台已运行。未就绪时分别报告安装结果与共享状态。
 

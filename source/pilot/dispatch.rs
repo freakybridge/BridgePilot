@@ -16,6 +16,7 @@ use std::{
 const ASSETS: &str = include_str!("../forge/installer/assets.toml");
 const TEMPLATE: &str = include_str!("../forge/templates/AGENTS.md");
 const LIMIT: u64 = 1024 * 1024;
+const MEMORY_ACCOUNT: &str = "freakybridge";
 const UPDATE: &[u8] = include_bytes!("skills/bridgepilot-update/SKILL.md");
 const RELEASE: &[u8] = include_bytes!("skills/bridgepilot-release/SKILL.md");
 const SKILLS: [(&str, &[u8]); 2] = [
@@ -47,7 +48,7 @@ enum Action {
     Targets(Targets),
     Install(Run),
     Source(Run),
-    /// Complete a BP installation or update after the BF profile check.
+    /// Complete BP setup with immediate two-way sync and a 15-minute task for the BP account.
     Memory {
         #[arg(long, conflicts_with_all=["check","owner"])]
         dry_run: bool,
@@ -118,12 +119,17 @@ fn memory(
     let status = || -> Result<Value> { Ok(serde_json::from_str(&call(&["status"])?)?) };
     let mut info = status()?;
     let mut result = Value::Null;
-    let automatic = info["authorization"] == "automatic"
-        || info["authorization"] == "manual" && info["schedule"]["status"] == "current";
-    if !dry && !check && (automatic || owner.is_some()) {
+    let auth = info["authorization"]
+        .as_str()
+        .context("missing Memory status")?;
+    if !dry && !check && matches!(auth, "unconfigured" | "manual" | "automatic") {
         let mut args = vec!["ensure"];
         if let Some(ref name) = owner {
             args.extend(["--owner", name, "--accept-share"]);
+        } else if auth == "unconfigured"
+            || (auth == "manual" && info["schedule"]["status"] == "missing")
+        {
+            args.extend(["--account", MEMORY_ACCOUNT]);
         }
         if let Some(ref name) = device {
             args.extend(["--device", name]);

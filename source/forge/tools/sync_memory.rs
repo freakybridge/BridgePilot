@@ -1,4 +1,4 @@
-//! Share opaque Codex memory files through one explicitly authorized private GitHub repository.
+//! Share opaque Codex memory files through one verified private GitHub repository.
 #![windows_subsystem = "windows"]
 use anyhow::{Context, Result, bail, ensure};
 use bridge_utility::{
@@ -29,8 +29,11 @@ type Devices = BTreeMap<String, u64>;
 #[derive(Parser)]
 #[command(version)]
 enum Action {
-    /// Verify a sync, then ensure a 15-minute task. First use requires explicit consent.
+    /// Verify a sync, then ensure a 15-minute task.
     Ensure {
+        /// Enroll only when gh is signed in as this private repository's owner.
+        #[arg(long, conflicts_with = "owner")]
+        account: Option<String>,
         #[arg(long, requires = "accept_share")]
         owner: Option<String>,
         #[arg(long, requires = "owner")]
@@ -82,7 +85,7 @@ struct Runtime {
 }
 
 impl Runtime {
-    fn discover() -> Result<Self> {
+    fn discover(account: Option<&str>) -> Result<Self> {
         let path = env::var_os("PATH").context("missing PATH")?;
         let find = |name: &str| {
             env::split_paths(&path)
@@ -99,6 +102,14 @@ impl Runtime {
         for exe in [&tools.git, &tools.gh] {
             checked(Command::new(exe).arg("--version"), &[], 10)
                 .with_context(|| format!("cannot run {}", exe.display()))?;
+        }
+        if let Some(expected) = account {
+            let user = github("user", Some(&tools)).context("verify GitHub login for Memory")?;
+            let login = user["login"].as_str().context("missing GitHub login")?;
+            ensure!(
+                login.eq_ignore_ascii_case(expected),
+                "unexpected GitHub account for Memory"
+            );
         }
         Ok(tools)
     }
@@ -259,14 +270,18 @@ fn url(owner: &str) -> String {
     format!("https://github.com/{owner}/{REMOTE}.git")
 }
 
-fn verify_repo(owner: &str, tools: Option<&Runtime>) -> Result<u64> {
-    ensure!(git_label(owner, 39), "invalid GitHub owner");
-    let repo = format!("{owner}/{REMOTE}");
+fn github(endpoint: &str, tools: Option<&Runtime>) -> Result<Value> {
     let mut cmd = Command::new(tools.map_or(Path::new("gh"), |t| &t.gh));
     cmd.env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
-        .args(["api", "--hostname", "github.com", &format!("repos/{repo}")]);
-    let info: Value = from_slice(&checked(&mut cmd, &[], 30)?)?;
+        .args(["api", "--hostname", "github.com", endpoint]);
+    Ok(from_slice(&checked(&mut cmd, &[], 30)?)?)
+}
+
+fn verify_repo(owner: &str, tools: Option<&Runtime>) -> Result<u64> {
+    ensure!(git_label(owner, 39), "invalid GitHub owner");
+    let repo = format!("{owner}/{REMOTE}");
+    let info = github(&format!("repos/{repo}"), tools)?;
     let same = |key: &str, expected: &str| {
         let value = info[key].as_str().unwrap_or_default();
         value.eq_ignore_ascii_case(expected)
@@ -850,14 +865,19 @@ fn execute(action: Action) -> Result<Value> {
     if matches!(action, Action::Status) {
         return status(&dir, &binding, load(&config)?);
     }
-    if !matches!(
+    let account = match &action {
+        Action::Ensure { account, .. } => account.as_deref(),
+        _ => None,
+    };
+    let explicit = matches!(
         action,
         Action::Enable { .. }
             | Action::Ensure {
                 accept_share: true,
                 ..
             }
-    ) {
+    );
+    if !explicit && account.is_none() {
         ensure!(config.is_file(), "Memory sharing is not authorized");
     }
     let _guard = lock(&dir.join("sync.lock"))?;
@@ -890,14 +910,10 @@ fn execute(action: Action) -> Result<Value> {
     let first = authorization.is_none();
     let mut grant = match (authorization, &action) {
         (Some(g), _) => g,
-        (
-            None,
-            Action::Ensure {
-                owner: Some(owner),
-                device,
-                accept_share: true,
-            },
-        ) => {
+        (None, Action::Ensure { owner, device, .. }) => {
+            let owner = account
+                .or(owner.as_deref())
+                .context("missing Memory owner")?;
             let device = device.clone().unwrap_or_else(|| {
                 if git_label(&computer, 39) {
                     computer
@@ -906,10 +922,10 @@ fn execute(action: Action) -> Result<Value> {
                 }
             });
             ensure!(git_label(&device, 39), "invalid device");
-            let tools = Runtime::discover()?;
+            let tools = Runtime::discover(account)?;
             Grant {
                 version: 2,
-                owner: owner.clone(),
+                owner: owner.into(),
                 device,
                 repo_id: verify_repo(owner, Some(&tools))?,
                 enabled: true,
@@ -933,15 +949,10 @@ fn execute(action: Action) -> Result<Value> {
         for trigger in ["bridgeforge-memory-hook", "memory-sync hook"] {
             ensure!(!hooks.contains(trigger), "retire old Memory trigger");
         }
-        if let Action::Ensure {
-            owner,
-            device,
-            accept_share,
-        } = &action
-        {
+        if let Action::Ensure { owner, device, .. } = &action {
             ensure!(
-                owner
-                    .as_ref()
+                account
+                    .or(owner.as_deref())
                     .is_none_or(|o| o.eq_ignore_ascii_case(&grant.owner))
                     && device.as_ref().is_none_or(|d| d == &grant.device),
                 "profile already bound"
@@ -949,15 +960,19 @@ fn execute(action: Action) -> Result<Value> {
             let existing = task(&grant.device, false)?;
             if !first {
                 ensure!(
-                    *accept_share || grant.automatic.is_some() || existing["status"] == "current",
+                    account.is_some()
+                        || explicit
+                        || grant.automatic.is_some()
+                        || existing["status"] == "current",
                     "automatic sync needs consent"
                 );
-                if !grant
-                    .automatic
-                    .as_ref()
-                    .is_some_and(|t| t.validate().is_ok())
+                if account.is_some()
+                    || !grant
+                        .automatic
+                        .as_ref()
+                        .is_some_and(|t| t.validate().is_ok())
                 {
-                    let tools = Runtime::discover()?;
+                    let tools = Runtime::discover(account)?;
                     ensure!(
                         verify_repo(&grant.owner, Some(&tools))? == grant.repo_id,
                         "repository identity changed"
