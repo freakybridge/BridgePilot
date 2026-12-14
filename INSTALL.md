@@ -156,11 +156,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Factory update failed' }
 
 实际写入前在目标的 `.runtime/bridgeforge/install/backup-*` 或个人目录的 `bridgeforge/install/backup-*` 保存被替换和删除文件以及 `restore.json`。命令失败先读回状态，核对自动回滚是否完整。若进程中断，用该次备份中的文件路径、改前和改后哈希逐个比对。只有仍等于该次写入结果的文件才可在授权后还原，创建项只删除本次创建且未再变动的文件。遇到并发改动保留现场。不要整体回滚 Git、覆盖其他用户文件或修改权限。
 
-换机从已核实源码重新安装所需组件。恢复个人清单和自有配置，逐仓预览后补齐本地工具。个人 Memory 共享须重新核对仓库、设备、授权和本机任务。旧版的项目管理、调度和用户档案不自动导入。
+换机从已核实源码重新安装所需组件。恢复自有配置，在本机 Codex 中打开目标项目，逐仓预览后补齐本地工具。个人 Memory 共享须重新核对仓库、设备、授权和本机任务。旧版的项目管理、调度和用户档案不自动导入。
 
 ## BP 批量维护
 
-BP 8 使用两个私有 Skill。批量工作从允许访问这批项目的主对话发起。若当前控制对话绑定其他项目且项目 Hook 禁止跨仓写入，先保留受阻项，切勿停用保护或绕过平台审批。需要 Windows、Git、Codex、Rust/Cargo 1.88+ 和一个独立的官方源码检出。开发仓库和正在使用的专用检出分开。所有 BP 命令均从这个专用检出的真实 Git 根运行。
+BP 使用两个私有 Skill。批量工作从允许访问这批项目的主对话发起。若当前控制对话绑定其他项目且项目 Hook 禁止跨仓写入，先保留受阻项，切勿停用保护或绕过平台审批。需要 Windows、Git、Codex、Rust/Cargo 1.88+ 和一个独立的官方源码检出。开发仓库和正在使用的专用检出分开。所有 BP 命令均从这个专用检出的真实 Git 根运行。
 
 ### 安装和恢复
 
@@ -189,34 +189,43 @@ if ($LASTEXITCODE -ne 0) { throw 'BP install failed' }
 
 BP 维护两个私有 Skill（`bridgepilot-update`、`bridgepilot-release`），退役旧版空锁 `skills/.bridgepilot.lock`，非空则保留并报告。校验根 Cargo 清单、锁文件、BP 源码和 Skill，安装时只替换可由本检出同路径历史证明的旧版。被替换文件备份在 `bridgepilot/backup-<指纹>/`，按 `restore.json` 对照摘要。`install --check` 核对两个 Skill 并报告锁状态。校验成功后在新会话检查两个入口。维护工具留在源码根的 `.build/`，不安装常驻程序。
 
-### 仓库清单
+### 旧版首次切换
 
-在专用源码根创建个人文件 `.runtime/keep-config/repositories.txt`，UTF-8，每行一个无凭据的仓库地址，允许空行及以 `#` 开头的注释。下列两行演示可用格式。
+BP 10 起，`targets` 不再依赖个人仓库清单。旧入口若先报 `repositories.txt missing`，无需创建空文件或补登记。取得本机更新授权后先在专用检出核实唯一官方来源、真实 Git 根、干净 main。按上一节安全快进到包含新入口的正式提交（不使用未发布的开发树），再从新提交直接执行第 3 步。检查两个私有 Skill 的安装结果，加载新版升级 Skill，从“原生发现”接续本次原始限制。若原任务处于暂停状态，须先取得恢复指令。
 
-```text
-https://github.com/example/alpha.git
-git@gitlab.example.com:team/subgroup/beta.git
-```
+每次 BP 安装检查只报告旧 `.runtime/keep-config/repositories.txt` 路径，不解析内容，不参与选仓。发现时只问“退役 / 保留”，无答复和保留均不动，下次重问。用户选择退役后，单独核实专用根、普通文件身份、备份和占用，仅移除该文件。链接、权限或归属不明时保留并报告。不得删除父目录、生成替代名单或将历史地址写入其他配置。只读预览和发布均不执行退役。
 
-清单不进 Git。换机只需恢复该文件、安装两个入口并在本机 Codex 中打开目标项目。无须登记本机路径。不要加入 BP 自己、凭据、本地目录或通配符。批量命令不会自动修改名单。
+### 原生项目发现
 
-### 匹配与执行
+1. 主对话调用 Codex 的 `list_projects`。仅取本机 Git 项目，逐一展开 `rootPaths`，保留每个根对应的项目标签。即使同一个根也出现在另一个项目中，仍传入两次关联。列表不可用时停止选仓；空列表报告零候选。禁止扫描磁盘、缓存名单、自动克隆或将列表外路径追加为候选。
+2. 使用专用检出的维护程序，将每个根以独立 `--candidate` 参数传入，按相同顺序逐个传 `--label`。没有标签时可全部省略标签参数。将用户指定的每个项目名、绝对路径或完整无凭据地址分别传给 `--project`。名称按仓库短名或原生显示名匹配，路径和地址用于缩小范围。空选择、歧义或无匹配均不能扩为全量。仅省略全部选择条件才表示默认范围。
+3. 维护程序验证 Git 根、唯一来源和实际推送端点，按根去重并排除 BP 本身。对照工厂当前或可信历史公共区验证 `AGENTS.md`。缺少 `.deps` 时仍能识别受管项目并补装，清空骨架临时产物不影响判定。单有目录或标记不能证明接入。程序不运行候选提供的工具或脚本。
+4. 核对 `projects`、`rejected` 和 `batch_hash`。每次写入或发布前重新取得原生列表并重建参数，保留原选择再传 `--expect`。批次指纹包含根和标签关联、选择、仓库、分支、端点及接入判定，不绑定输入顺序、缓存或工具版本。发生变更时停止受影响批次，报告差异，不悄悄增补或替换。每个目标仍须单独核对自己的安装指纹或发布条件。
 
-Agent 使用 Codex 原生项目列表，限定本机 Git 项目的根目录。多根项目逐根提供候选，只有目录与实际 Git 根相同才可用。项目列表不可用时可由用户明确给出候选根，不能靠同名目录猜测或扫描整台机器。清单决定允许范围，`--project` 只能缩小范围。可重复传入仓库名或完整地址。缺省选择整份清单。
+| 编号 | 结果 | 操作 |
+|---|---|---|
+| 1 | `matched` | 唯一、可信且推送目标一致。进入安装预览或发布条件核对。 |
+| 2 | `unmanaged` | 全量时跳过。用户明确指定时提示首次安装，另获接入授权后单独执行。 |
+| 3 | `review`、`conflict` | 仅有历史线索，或公共区损坏、不可读或不可信。报告并保留现场，不覆盖。 |
+| 4 | `ambiguous`、`missing` | 显示候选，歧义由用户指定唯一绝对根并重新选仓。无匹配则停止该项。 |
+| 5 | `blocked`、`rejected` | 推送目标不可验证，或根目录、来源不合格或属于工厂。按原因报告并排除。 |
 
-在已安装的源码根中，以下命令演示选择 alpha 并复核。用本批实际绝对路径替换示例路径，固定本次候选及顺序，`batch_hash` 绑定原清单字节、原始选择、选中的仓库及候选路径。预览只复用已有匹配版本，不能为预览构建或安装。
+下面只演示只读选仓。实际调用必须使用当前原生列表中的根和标签。复查时以新列表重建候选参数，不复用历史快照。
 
 ```powershell
-$selection = @('--candidate', 'D:\Work\Alpha', '--candidate', 'D:\Work\Beta', '--project', 'alpha')
-$batch = & .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe targets @selection | ConvertFrom-Json
+$roots = @('--candidate','D:\Work\Alpha','--label','Alpha','--candidate','D:\Work\Beta','--label','Beta')
+$scope = @('--project','Alpha')
+$batch = & .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe targets @roots @scope | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Invalid BP selection' }
-& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe targets @selection --expect $batch.batch_hash
+$batch.projects
+$batch.rejected
+# Rebuild $roots from a fresh list_projects result before rechecking.
+& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe targets @roots @scope --expect $batch.batch_hash
+if ($LASTEXITCODE -ne 0) { throw 'Re-evaluate changed batch' }
 ```
 
-- 空清单、非法地址、同名歧义、未知选择或批次指纹变化会中止批次。完全相同的仓库只执行一次。
-- 每项操作前重查匹配结果，只有初次和复查均为 `matched` 且仓库和根路径完全一致才可继续。核对唯一 `origin` 与实际推送端点。拒绝的候选计入 `rejected_candidates`，未找到、多个副本、推送目标不符分别显示 `missing`、`ambiguous`、`blocked`。先报告这些项目，不能自动改选副本或扩大范围。
-- [升级](source/pilot/skills/bridgepilot-update/SKILL.md)先完成 BP 自身更新，重读新版 Skill、核验名单和匹配结果。锁定构建 BF 一次，先执行一次[个人环境](#bf-个人环境)，再按固定来源逐仓升级。指定单仓也维护个人环境。仅希望变更项目时直接使用 BF 的 `--project`。预览不联网、构建、安装或写入。升级不包含提交和发布。
-- [正式发布](source/pilot/skills/bridgepilot-release/SKILL.md)只在用户明确授权后按各项目的 `git-sync release` 执行，遵守每个项目的发布范围和版本规则。失败保留现场，其他独立项目继续。用户要求全部就绪时先满足该条件。普通同步和清理仅在单个项目中操作。
+- [升级](source/pilot/skills/bridgepilot-update/SKILL.md)先更新 BP 自身，重读新版 Skill 后才发现项目。明确指定但无合格目标时停止后续写入。否则锁定构建 BF 一次，执行一次[个人环境](#bf-个人环境)，然后逐仓升级。仅希望变更项目时直接使用 BF 的 `--project`。预览不联网、构建、安装或写入。升级不提交或发布。
+- [正式发布](source/pilot/skills/bridgepilot-release/SKILL.md)未指定项目时必须先列明合格目标、路径、分支和实际发布端点，用户确认本轮范围后才执行。已明确指定且唯一匹配时不重复确认。逐仓遵守项目原生 `git-sync release`，不更新自身、不安装或清理。单项失败保留现场，其他独立项目可继续，用户要求全部就绪时按该条件执行。
 
 ### BP 自身发布
 

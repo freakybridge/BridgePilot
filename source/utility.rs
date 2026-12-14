@@ -22,6 +22,23 @@ pub fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+pub const MARKERS: [&str; 4] = [
+    "<!-- BRIDGEFORGE:PUBLIC:BEGIN -->",
+    "<!-- BRIDGEFORGE:PUBLIC:END -->",
+    "<!-- BRIDGEFORGE:PROJECT:BEGIN -->",
+    "<!-- BRIDGEFORGE:PROJECT:END -->",
+];
+
+pub fn public_block(text: &str) -> Result<&str> {
+    let markers = regex::Regex::new(&MARKERS.join("|"))?;
+    let tags: Vec<_> = markers.find_iter(text).take(5).collect();
+    ensure!(
+        tags.iter().map(|m| m.as_str()).eq(MARKERS),
+        "missing, duplicate or misplaced AGENTS marker"
+    );
+    Ok(&text[tags[0].start()..tags[1].end()])
+}
+
 pub fn linked(m: &fs::Metadata) -> bool {
     m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }

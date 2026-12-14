@@ -104,15 +104,15 @@
 - 以 `source/forge/installer/assets.toml` 的稳定 ID、显式目标、单一归属策略、来源和可信历史摘要界定分发。禁止用通配符认领文件。Skill 或角色增删改名同步清单、引用和镜像。默认预览、`--dry-run` 和 `--check` 均零写入。写前重新核对指纹，未知归属和漂移保留并停止，写后校验，失败按本次写集回滚。
 - 此仓只用 `install.exe --factory` 维护工厂镜像，禁止把本仓作为下游或写入骨架版本戳。既有工厂历史 JSON 仅作恢复资料，不新增、不分发，不参与现行流程。
 - BP 根 `VERSION` 与 BF 的 `source/forge/Cargo.toml` 分别为产品版本来源。其余包以各自原生清单为准。普通同步不升版。组件发布与 BP 组合发布分别授权。组合发布在提交前用 BP 自己的前三段推导第四段，标明 BF 源码版本，不能推断外部安装状态。
-- 依照[上游同步](doc/0_architecture/design/sync-from-upstream-playbook.md)和[反向同步](doc/0_architecture/design/reverse-sync-playbook.md)界定传播范围。工厂验证只操作本仓和隔离样本。真实下游验证只在用户授权的测试 worktree 进行，批量业务任务另按本轮授权和目标仓库规则执行。仓库清单不授予操作权限。
+- 依照[上游同步](doc/0_architecture/design/sync-from-upstream-playbook.md)和[反向同步](doc/0_architecture/design/reverse-sync-playbook.md)界定传播范围。工厂验证只操作本仓和隔离样本。真实下游验证只在用户授权的测试 worktree 进行，批量业务任务另按本轮授权和目标仓库规则执行。Codex 原生项目列表仅供发现候选，不授予操作权限。
 - 重写后独立验证。按改动选择构建、检查和实测。Bug 关闭分别说明源码、产品传播、自用镜像、隔离样本、真实下游和运行时证据；缺项明确标出。不要以本仓通过推断已在下游安装、运行或发布。
 
 ### 项目目录地图
 
 | 位置 | 职责 |
 |---|---|
-| `source/utility.rs` | 两产品共用的文件、进程、校验和事务工具 |
-| `source/pilot/dispatch.rs`、`skills/` | 个人清单选仓、私有 Skill 安装、批量升级与发布 |
+| `source/utility.rs` | 两产品共用的文件、进程、公共区校验和事务工具 |
+| `source/pilot/dispatch.rs`、`skills/` | Codex 原生候选选仓、私有 Skill 安装、批量升级与发布 |
 | `source/forge/installer/` | 资产清单、用户偏好、安装与升级 |
 | `source/forge/tools/` | 写入保护、产物清理、用户自选的原生 Memory 共享 |
 | `source/forge/templates/` | 公共骨架。`skills/` 公开，`internal/` 由流程读取 |

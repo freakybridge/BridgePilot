@@ -1,11 +1,10 @@
 //! BP owns selection and the two personal skills. BF owns its separate profile and project plans.
 use anyhow::{Context, Result, ensure};
 use bridge_utility::{
-    Change, apply, checked, checkout, codex_home, directory, git, git_label, lock, output_line,
+    Change, apply, checked, checkout, codex_home, directory, git, lock, output_line, public_block,
     read, safe, sha256, verify_bytes, verify_sources,
 };
 use clap::Parser;
-use indexmap::IndexSet;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,7 +12,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const LIST: &str = ".runtime/keep-config/repositories.txt";
+const ASSETS: &str = include_str!("../forge/installer/assets.toml");
+const TEMPLATE: &str = include_str!("../forge/templates/AGENTS.md");
 const LIMIT: u64 = 1024 * 1024;
 const SKILLS: [(&str, &[u8]); 2] = [
     (
@@ -25,7 +25,9 @@ const SKILLS: [(&str, &[u8]); 2] = [
         include_bytes!("skills/bridgepilot-release/SKILL.md"),
     ),
 ];
-const SOURCES: [(&str, &[u8]); 2] = [
+const SOURCES: [(&str, &[u8]); 4] = [
+    ("source/forge/templates/AGENTS.md", TEMPLATE.as_bytes()),
+    ("source/forge/installer/assets.toml", ASSETS.as_bytes()),
     ("source/pilot/Cargo.toml", include_bytes!("Cargo.toml")),
     ("source/pilot/dispatch.rs", include_bytes!("dispatch.rs")),
 ];
@@ -34,6 +36,8 @@ const SOURCES: [(&str, &[u8]); 2] = [
 struct Targets {
     #[arg(long)]
     candidate: Vec<PathBuf>,
+    #[arg(long)]
+    label: Vec<String>,
     #[arg(long)]
     project: Vec<String>,
     #[arg(long)]
@@ -73,145 +77,188 @@ fn query(root: &Path, args: &[&str], input: &[u8]) -> Result<String> {
 }
 
 fn targets(root: &Path, args: Targets) -> Result<Value> {
-    let data = read(&safe(root, LIST)?, LIMIT)?.context("repositories.txt missing")?;
-    let list = select(std::str::from_utf8(&data)?, &args.project)?;
-    let mut paths = BTreeMap::<String, BTreeSet<PathBuf>>::new();
-    let mut rejected = 0;
-    for path in &args.candidate {
-        match candidate(path) {
-            Ok((id, top)) => {
-                paths.entry(id).or_default().insert(top);
-            }
-            Err(_) => rejected += 1,
+    verify_sources(root, &SOURCES)?;
+    let catalog: Value = toml_edit::de::from_str(ASSETS)?;
+    let public = &catalog["root.agents"];
+    let digest = sha256(TEMPLATE.as_bytes());
+    ensure!(public["sha256"] == digest, "AGENTS source mismatch");
+    let mut trusted: Vec<String> = serde_json::from_value(public["history"].clone())?;
+    trusted.push(sha256(public_block(TEMPLATE)?.as_bytes()));
+    let paired = args.label.is_empty() || args.label.len() == args.candidate.len();
+    ensure!(paired, "one label per candidate");
+    let mut roots = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut rejected = BTreeMap::new();
+    for (i, path) in args.candidate.iter().enumerate() {
+        ensure!(path.is_absolute(), "expected absolute candidate");
+        let top = checkout(path).map(|(_, top)| top).unwrap_or_else(|_| {
+            rejected.insert(path.clone(), "not_git_root");
+            path.clone()
+        });
+        let labels = roots.entry(top).or_default();
+        if let Some(label) = args.label.get(i).filter(|s| !s.contains([':', '/', '\\'])) {
+            labels.insert(label.to_lowercase());
         }
     }
-    let batch = (sha256(&data), &list, args.project, args.candidate, &paths);
-    let hash = sha256(&serde_json::to_vec(&batch)?);
-    ensure!(
-        args.expect.is_none_or(|v| v == hash),
-        "repository list, selection or candidates changed"
-    );
-    let mut rows = Vec::new();
-    for id in list {
-        let group = paths.remove(&id).unwrap_or_default();
-        let row = match group.first() {
-            None => json!({"repository":id,"status":"missing"}),
-            Some(_) if group.len() > 1 => {
-                json!({"repository":id,"status":"ambiguous","candidates":group})
-            }
-            Some(path) if verify_push(path, &id).is_ok() => {
-                json!({"repository":id,"status":"matched","root":path})
-            }
-            Some(_) => {
-                json!({"repository":id,"status":"blocked","reason":"cannot verify unique push target"})
-            }
-        };
-        rows.push(row);
-    }
-    Ok(json!({"batch_hash":hash,"projects":rows,"rejected_candidates":rejected}))
-}
-
-fn select(text: &str, projects: &[String]) -> Result<Vec<String>> {
-    let mut list = IndexSet::new();
-    for (i, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
+    let mut inventory = BTreeMap::new();
+    let mut index = BTreeMap::<String, BTreeSet<_>>::new();
+    let mut filters = BTreeSet::new();
+    let all = args.project.is_empty();
+    for path in roots.keys() {
+        if rejected.contains_key(path) {
             continue;
         }
-        let id = repository(line).with_context(|| format!("{LIST} line {}", i + 1))?;
-        let pilot = id == "https://github.com/freakybridge/bridgepilot";
-        ensure!(!pilot, "BP cannot be a downstream project");
-        list.insert(id);
-    }
-    ensure!(!list.is_empty(), "empty repository list");
-    if projects.is_empty() {
-        return Ok(list.into_iter().collect());
-    }
-    let mut names = BTreeMap::<_, Vec<_>>::new();
-    for id in &list {
-        let name = id.rsplit('/').next().unwrap().to_ascii_lowercase();
-        names.entry(name).or_default().push(id);
-    }
-    let mut selected = IndexSet::new();
-    for key in projects {
-        let matches = names.get(&key.to_ascii_lowercase()).map(Vec::as_slice);
-        let repo = match matches {
-            Some([id]) => Some(*id),
-            Some(_) => anyhow::bail!("ambiguous name, select a complete URL"),
-            None if key.contains(':') => list.get(&repository(key)?),
-            None => None,
+        let origin = query(path, &["remote", "get-url", "--all", "origin"], &[]);
+        let Ok((id, fetch)) = origin.and_then(|s| Ok((repository(&s)?, s))) else {
+            rejected.insert(path.clone(), "invalid_origin");
+            continue;
         };
-        selected.insert(repo.context("unknown project")?.clone());
+        if id == "https://github.com/freakybridge/bridgepilot"
+            || path.join("source/forge/installer/assets.toml").exists()
+        {
+            rejected.insert(path.clone(), "factory");
+            continue;
+        }
+        let push = verify_push(path, &id).ok();
+        let status = match push {
+            None => "blocked",
+            Some(_) => enrollment(path, &trusted).unwrap_or("conflict"),
+        };
+        let name = id.rsplit('/').next().unwrap().to_lowercase();
+        if all {
+            filters.insert(name.clone());
+        }
+        for key in [name, id.clone(), path_key(path)] {
+            index.entry(key).or_default().insert(path);
+        }
+        inventory.insert(path, (id, status, push, fetch));
     }
-    Ok(selected.into_iter().collect())
+    let mut selected = BTreeSet::new();
+    let mut rows = Vec::new();
+    for s in &args.project {
+        ensure!(!s.trim().is_empty(), "empty selector");
+        let key = if Path::new(s).is_absolute() {
+            path_key(Path::new(s))
+        } else if s.contains(':') {
+            repository(s)?
+        } else {
+            let name = s.to_lowercase();
+            // Rejected roots also participate in label ambiguities.
+            for (p, _) in roots.iter().filter(|(_, labels)| labels.contains(&name)) {
+                let group = inventory
+                    .get(p)
+                    .map_or_else(|| BTreeSet::from([p]), |v| index[&v.0].clone());
+                index.entry(name.clone()).or_default().extend(group);
+            }
+            name
+        };
+        filters.insert(key);
+    }
+    let batch = (&roots, &inventory, &filters, &rejected, all);
+    let hash = sha256(&serde_json::to_vec(&batch)?);
+    ensure!(args.expect.is_none_or(|v| v == hash), "batch changed");
+    for key in filters {
+        let group = index.remove(&key).unwrap_or_default();
+        match group.first() {
+            _ if group.len() > 1 => {
+                rows.push(json!({"status":"ambiguous","selector":key,"candidates":group}))
+            }
+            Some(path) if inventory.contains_key(path) => {
+                selected.insert(*path);
+            }
+            _ => rows.push(json!({"status":"missing","selector":key})),
+        }
+    }
+    for path in &selected {
+        let (id, status, push, _) = &inventory[path];
+        let duplicate = selected.iter().any(|p| {
+            let other = &inventory[p];
+            let shared = push
+                .as_ref()
+                .zip(other.2.as_ref())
+                .is_some_and(|(a, b)| a.2 == b.2);
+            p != path && (other.0 == *id || shared)
+        });
+        let state = if duplicate { "ambiguous" } else { status };
+        rows.push(json!({"repository":id,"status":state,"root":path}));
+    }
+    Ok(
+        json!({"batch_hash":hash,"projects":rows,"rejected_candidates":rejected.len(),"rejected":rejected}),
+    )
 }
 
-fn candidate(path: &Path) -> Result<(String, PathBuf)> {
-    ensure!(path.is_absolute(), "expected absolute path");
-    let (root, top) = checkout(path)?;
-    let fetch = query(&root, &["remote", "get-url", "--all", "origin"], &[])?;
-    Ok((repository(&fetch)?, top))
+fn path_key(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('/', "\\")
+        .trim_start_matches(r"\\?\")
+        .trim_end_matches('\\')
+        .to_lowercase()
 }
 
-fn verify_push(root: &Path, id: &str) -> Result<()> {
+fn enrollment(path: &Path, trusted: &[String]) -> Result<&'static str> {
+    let data = read(&path.join("AGENTS.md"), 16 << 20)?.unwrap_or_default();
+    let text = std::str::from_utf8(&data)?;
+    if text.contains("BRIDGEFORGE:") {
+        let public = public_block(text)?.replace("\r\n", "\n");
+        ensure!(
+            trusted.contains(&sha256(public.as_bytes())),
+            "unknown public block"
+        );
+        return Ok("matched");
+    }
+    let hook = read(&path.join(".codex/hooks.json"), LIMIT)?.unwrap_or_default();
+    let hint = String::from_utf8_lossy(&hook).contains("bridgeforge")
+        || path.join(".codex/maintenance/bridgeforge-codex").exists()
+        || path.join(".deps/bridgeforge/bin").exists();
+    Ok(if hint { "review" } else { "unmanaged" })
+}
+
+fn verify_push(root: &Path, id: &str) -> Result<(String, String, String)> {
     let inspect = |args: &[&str]| query(root, args, &[]);
     let branch = inspect(&["symbolic-ref", "--quiet", "HEAD"])?;
-    let format = "--format=%(push:remotename)";
-    let remote = inspect(&["for-each-ref", format, &branch])?;
+    let remote = inspect(&["for-each-ref", "--format=%(push:remotename)", &branch])?;
     ensure!(
         remote.lines().count() == 1 && !remote.starts_with('-'),
         "no unique push remote"
     );
-    let args = ["remote", "get-url", "--push", "--all", &remote];
-    let url = inspect(&args)?;
+    let url = inspect(&["remote", "get-url", "--push", "--all", &remote])?;
     ensure!(repository(&url)? == id, "unexpected push URL");
-    Ok(())
+    let common = inspect(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    Ok((branch, url, common.to_lowercase()))
 }
 
 fn repository(url: &str) -> Result<String> {
-    const INVALID: &str = "expected a repository URL without credentials, query or fragment";
-    let (scheme, (host, path)) = if let Some(ssh) = url.strip_prefix("git@") {
-        ("https", ssh.split_once(':').context(INVALID)?)
-    } else if let Some(ssh) = url.strip_prefix("ssh://git@") {
-        ensure!(!ssh.contains(':'), INVALID);
-        ("https", ssh.split_once('/').context(INVALID)?)
-    } else {
-        let (scheme, address) = url.split_once("://").context(INVALID)?;
-        ensure!(matches!(scheme, "http" | "https"), INVALID);
-        (scheme, address.split_once('/').context(INVALID)?)
-    };
-    let host = host.to_ascii_lowercase();
-    let (domain, port) = host
-        .split_once(':')
-        .map_or((host.as_str(), None), |(h, p)| (h, Some(p)));
-    let github = domain == "github.com";
-    ensure!(domain.len() <= 253, INVALID);
-    for label in domain.split('.') {
-        ensure!(git_label(label, 63), INVALID);
+    const INVALID: &str = "invalid or credentialed repository URL";
+    let address = regex::Regex::new(
+        r"^(https?://|ssh://git@)([A-Za-z0-9.-]+)(:[0-9]+)?/([A-Za-z0-9._/-]+?)/?$",
+    )?;
+    let normalized = url
+        .strip_prefix("git@")
+        .and_then(|s| s.split_once(':'))
+        .filter(|(host, _)| !host.contains('/'))
+        .map(|(h, p)| format!("ssh://git@{h}/{p}"));
+    let f = address
+        .captures(normalized.as_deref().unwrap_or(url))
+        .context(INVALID)?;
+    let host = f[2].to_ascii_lowercase();
+    let port = f.get(3).map_or("", |p| p.as_str());
+    let path = f[4].strip_suffix(".git").unwrap_or(&f[4]);
+    if let Some(n) = port.strip_prefix(':') {
+        let valid = f[1].starts_with("http") && n.parse::<u16>().is_ok_and(|v| v > 0);
+        ensure!(valid, INVALID);
     }
-    if let Some(port) = port {
-        let digits = port.bytes().all(|b| b.is_ascii_digit());
-        ensure!(digits && port.parse::<u16>().is_ok_and(|n| n > 0), INVALID);
+    let labels = host.split('.').all(|s| bridge_utility::git_label(s, 63));
+    ensure!(host.len() <= 253 && labels, INVALID);
+    let mut parts = path.split('/');
+    let count = parts.clone().count();
+    let valid = parts.all(|s| !matches!(s, "" | "." | "..") && !s.starts_with('-'));
+    ensure!((2..=32).contains(&count) && valid, INVALID);
+    let protocol = f[1].replace("ssh://git@", "https://");
+    if host == "github.com" {
+        let public = protocol == "https://" && port.is_empty() && count == 2;
+        ensure!(public, INVALID);
+        return Ok(format!("https://github.com/{path}").to_ascii_lowercase());
     }
-    let path = path.strip_suffix('/').unwrap_or(path);
-    let path = path.strip_suffix(".git").unwrap_or(path);
-    let count = path.split('/').count();
-    ensure!((2..=32).contains(&count), INVALID);
-    let public = scheme == "https" && port.is_none() && count == 2;
-    ensure!(!github || public, INVALID);
-    for part in path.split('/') {
-        let valid = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
-        ensure!(
-            !matches!(part, "" | "." | "..") && !part.starts_with('-'),
-            INVALID
-        );
-        ensure!(part.bytes().all(valid), INVALID);
-    }
-    let mut id = format!("{scheme}://{host}/{path}");
-    if github {
-        id.make_ascii_lowercase();
-    }
-    Ok(id)
+    Ok(format!("{protocol}{host}{port}/{path}"))
 }
 
 fn skill_changes(root: &Path, home: &Path, check: bool) -> Result<Vec<Change>> {
@@ -247,6 +294,12 @@ fn install(root: &Path, check: bool, preview: bool, expected: Option<String>) ->
     let mut changes = skill_changes(root, &home, check)?;
     let legacy = safe(&home, "skills/.bridgepilot.lock")?;
     let mut review = Vec::new();
+    let old = ".runtime/keep-config/repositories.txt";
+    if !std::fs::symlink_metadata(root.join(old))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        review.push(old);
+    }
     if let Some(data) = read(&legacy, LIMIT)? {
         if data.is_empty() && !check {
             changes.push(Change::new(legacy, Some(data), None));

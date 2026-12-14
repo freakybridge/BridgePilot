@@ -1,34 +1,33 @@
 ---
 name: bridgepilot-update
-description: 更新本机 BP 与 BF 用户级工具，逐仓升级下游并检查历史资产。指定项目仍维护一次本机环境，支持全程只读预览，不启用共享、不提交或发布。
+description: 先更新本机 BP，再通过 Codex 原生项目列表识别已接入 BF 的下游。支持指定项目、用户级维护和只读预览，不启用共享、不提交或发布。
 user_invocable: true
-argument: 可选 --dry-run，可重复 --project <仓库名称或完整地址>
+argument: 可选 --dry-run，可重复 --project <项目名、绝对路径或完整仓库地址>
 ---
 
 # 批量升级
 
-只有明确要求升级才写入。咨询不执行。省略项目表示本次名单全部仓库，指定时严格使用子集。未知参数、空选择或歧义停止，不能退回全量。仅在主对话操作，安装和登记不授权业务改动、提交、推送或发布。
+仅在明确要求升级时写入。未指定目标时处理全部符合条件的本机下游。把自然语言指定的每个名称、绝对路径或无凭据地址保留为一个 `--project`，包括重复传参的情形。空参数、未知参数或无法确定原始意图时停止，禁止退回全量。仅在主对话操作，不修改业务代码，不停用项目保护。
 
-## 固定范围
+## 自身优先
 
-从允许管理所选项目的主对话运行，逐仓明确使用目标 Git 根及其项目指令。当前对话若受另一个项目的写入保护约束，保留该项并说明需要的执行上下文。不得停用 Hook、借脚本绕过限制或把名单视为跨项目通行证。
+1. 先核对专用检出（默认 `~/.bridgepilot-source`）的真实根、唯一官方 origin `https://github.com/freakybridge/BridgePilot.git` 和干净 main，读取该根 INSTALL.md。不得猜用当前业务仓库，不要求旧版 `targets` 或个人清单先通过。
+2. 正常升级只从该 origin 获取 main，安全快进至固定的 `HEAD = origin/main`。按安装说明锁定构建 BP，执行 `bridgepilot-maintenance.exe install --dry-run`，核实变更、旧锁及提示。有变化时执行 `install --apply <fingerprint>`，随后 `install --check`。旧清单若存在只报告路径，按 INSTALL 的“旧版首次切换”处理。重读新版 Skill，从原生发现阶段接续原始请求，不重复自更新。来源、安装或检查失败停止依赖它的写入，不 reset、不 stash。
+3. `--dry-run` 全程只读，跳过获取、快进、构建、安装和退役。只用已就绪的本地版本，执行 BP 安装预览、原生发现及下列 BF 预览，不联网、不建锁、不落报告。注明本地提交及未核实的远端，缺工具时列出未检查范围。
 
-1. 核对专用 BP 源码根（默认 `~/.bridgepilot-source`）、真实 Git 根、唯一官方 origin `https://github.com/freakybridge/BridgePilot.git` 和干净 main。读取该根的 INSTALL.md 中的“BP 批量维护”。从该根运行 `.build/bridgepilot/cargo/release/bridgepilot-maintenance.exe install --check`，工具或入口不匹配时按安装说明报告缺口，不能用旧二进制生成改动计划。不能从当前业务项目猜测 BP 路径。
-2. 按安装说明用 Codex 原生项目列表取得本机候选根。只读调用同一工具的 `targets`，每个绝对根传一个 `--candidate`，逐个传入原始 `--project` 限制。固定仓库集合、唯一匹配路径和 `batch_hash`。不得按目录名称猜测、补登记或自动克隆。多个副本交用户选择，未找到、目标不符的项目单列跳过。
+## 原生发现
 
-## 更新来源
-
-3. 正常升级只从已核实的官方 origin 拉取 main，仅快进。固定 `HEAD = origin/main` 的完整提交，按 INSTALL 锁定构建 BP 维护工具。执行 `install --dry-run`，核实两个私有 Skill 和旧安装锁，按 `install --apply <fingerprint>` 应用变化，再执行 `install --check`。读取新版源码中的本 Skill，接续第 4 步，不重复更新自身。来源或安装失败停止依赖它的写入，不 reset、不 stash。
-4. 从固定源码根读取 `source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md`，按 INSTALL.md 锁定构建 BF 一次。全批复用同一份 `.build/bridgeforge/cargo/release/install.exe` 和同批工具。构建失败停止。重新核实原选仓及批次指纹，优先执行下一节。
-5. `--dry-run` 全程只读。跳过拉取、构建、应用和清理，只用现成本地输入依次运行 BP 的 `install --dry-run`、BF 用户级预览、各目标预览。不能联网、建锁、写缓存或报告文件。注明本地提交、未核实的远端和缺工具导致未检查的范围。
+4. 调用 Codex 的 `list_projects`，按专用根 INSTALL.md 的“原生项目发现”展开本机 Git 根，每个根传一个 `--candidate` 并按顺序配对 `--label`。用专用根的 `.build/bridgepilot/cargo/release/bridgepilot-maintenance.exe targets` 和原始限制选仓。列表不可用时停止，不能用旧名单、其他会话或扫描磁盘替代。列表为空、无合格下游、无变更分别报告。
+5. 报告 `rejected` 和所有未匹配原因。只升级 `matched`。同名、多根或多副本不任选，请用户指定唯一实际根，保留其他限制后重新选仓。显式指定的未接入项目须另获首次安装授权，冲突不覆盖。指定范围没有合格目标时停止后续写入，说明已做的自身更新。默认全量无目标时仍可维护本机 BF。固定本批选择、项目身份和 `batch_hash`。
+6. 读取固定来源的 `source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md`。正常升级按 INSTALL 锁定构建 BF 一次，全批复用同一份 `.build/bridgeforge/cargo/release/install.exe` 及同批工具。构建失败停止。用户级应用前和每仓写入前重新获取原生列表，以原选择和 `--expect <batch_hash>` 重跑 `targets`。批次变化时停止并说明差异，不能沿用旧清单、重做已完成项或自动纳入新增目标。
 
 ## BF 用户级环境（每批一次）
 
-从旧版 Skill 自更新后，即使旧指令要求从下游阶段继续，也先执行本节。即使指定单仓、版本相同或所有下游均已安装，也不能跳过本节或放进逐仓循环。
+旧版自更新后须先完成上述原生发现。指定单仓、版本一致或下游安装完整时也要执行本节，不放进逐仓循环。
 
-6. 核对真实 `CODEX_HOME` 和当前用户，执行 `install.exe --user --dry-run`。按下节处理旧资产、预览指纹与备份。工具缺失自动补齐，已识别的旧版更新。报告个人偏好差异，不传 `--replace-preferences`，不编辑个人配置。
-7. 正常升级有变化才执行 `install.exe --user --apply <fingerprint>`，随后执行 `install.exe --user --check`。核对同批构建来源、`bridgeforge/bin/sync_memory.exe` 实际 SHA-256 和 `tools.sha256`。仅对验证通过的已安装程序运行 `status`（Windows 使用管道等待退出），只报告是否启用。不得调用 enable、run、schedule，不迁移旧授权、上传、改远端或改计划任务。
-8. 旧 Hook、进程、任务仍在使用时保留受影响项并报告。未验证的状态不作推断。个人环境受阻时，保留现场，仅继续不依赖该缺口的项目。
+7. 核对真实 `CODEX_HOME` 和当前用户，执行 `install.exe --user --dry-run`。按下节处理旧资产、预览指纹与备份。工具缺失自动补齐，已识别的旧版更新。报告个人偏好差异，不传 `--replace-preferences`，不编辑个人配置。
+8. 正常升级有变化才执行 `install.exe --user --apply <fingerprint>`，随后执行 `install.exe --user --check`。核对同批构建来源、`bridgeforge/bin/sync_memory.exe` 实际 SHA-256 和 `tools.sha256`。仅对验证通过的已安装程序运行 `status`（Windows 使用管道等待退出），只报告是否启用。不得调用 enable、run、schedule，不迁移旧授权、上传、改远端或改计划任务。
+9. 旧 Hook、进程、任务仍在使用时保留受影响项并报告。未验证的状态不作推断。个人环境受阻时，保留现场，仅继续不依赖该缺口的项目。
 
 ## 每个 BF 目标的历史资产处理
 
@@ -39,7 +38,7 @@ argument: 可选 --dry-run，可重复 --project <仓库名称或完整地址>
 
 ## 逐项目升级
 
-9. 每个项目执行前用 `targets`、原参数和 `--expect <batch_hash>` 复查。清单、选择或候选路径变化则停止批次。仅处理两次都为 `matched`、仓库及路径相同的项目。检查固定源码提交、目标 Git 根、推送端点及并发修改，读取该项目的 AGENTS、INSTALL 和本机现状。
-10. 从 BP 源码根运行 `.build/bridgeforge/cargo/release/install.exe --project <目标根> --dry-run`，按上节检查。禁止对工厂运行下游升级。保护项目专区、私有 Skill、业务 Hook、业务改动、文档和原生 Memory。
-11. 正常升级无缺口时，复查身份、来源和范围，以同一入口执行 `--apply <fingerprint>`。随后使用 `--check` 核对工具、备份、旧调用、项目原生发布依据和私有内容。不修改发布规则，不手工覆盖。
-12. 单项失败保留现场，继续独立项目。分别汇报 BP、BF 用户级和逐仓的版本、安装变更、工具路径、校验、偏好差异、同步状态、自动与人工退役、保留及原因、未决、受阻、备份和恢复结果。旧入口仍写回或有未核实项时不能报告全部成功。升级不触发发布。
+10. 每个项目执行前按第 6 步复查，核实此仓项目指令和可写范围。仅处理两次都为 `matched`、仓库及路径相同的项目。检查固定源码提交、目标 Git 根、推送端点及并发修改，读取该项目的 AGENTS、INSTALL 和本机现状。
+11. 从 BP 源码根运行 `.build/bridgeforge/cargo/release/install.exe --project <目标根> --dry-run`，按上节检查。禁止对工厂运行下游升级。保护项目专区、私有 Skill、业务 Hook、业务改动、文档和原生 Memory。
+12. 正常升级无缺口时，复查身份、来源和范围，以同一入口执行 `--apply <fingerprint>`。随后使用 `--check` 核对工具、备份、旧调用、项目原生发布依据和私有内容。不修改发布规则，不手工覆盖。
+13. 单项失败保留现场，继续独立项目。分别汇报 BP、BF 用户级和逐仓的版本、安装变更、工具路径、校验、偏好差异、同步状态、自动与人工退役、保留及原因、未决、受阻、备份和恢复结果。旧入口仍写回或有未核实项时不能报告全部成功。升级不触发发布。
