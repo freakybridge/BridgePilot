@@ -19,6 +19,148 @@ use std::{
 };
 use windows_sys::Win32::Storage::FileSystem::*;
 
+pub fn absent(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound)
+}
+
+pub fn slash(path: &Path) -> Result<String> {
+    Ok(path.to_str().context("invalid path")?.replace('\\', "/"))
+}
+
+pub fn inventory(base: &Path, backup: bool) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    check_path(base)?;
+    if base.is_dir() {
+        ensure!(absent(&base.join(".git")), "repository preserved");
+    }
+    let limit = if backup { 128 << 20 } else { 16 << 20 };
+    let mut files = BTreeMap::new();
+    let mut total = 0;
+    for entry in walkdir::WalkDir::new(base).follow_root_links(false) {
+        let entry = entry?;
+        let git = entry.file_name().eq_ignore_ascii_case(".git");
+        ensure!(!git, "repository preserved");
+        let path = entry.into_path();
+        let meta = fs::symlink_metadata(&path)?;
+        ensure!(!linked(&meta), "link in inventory");
+        if meta.is_dir() {
+            let empty = backup && fs::read_dir(&path)?.next().is_none();
+            ensure!(!empty, "unexpected empty backup directory");
+            continue;
+        }
+        let bytes = read_file(&path, retirement_file(&path)?, limit)?;
+        total += bytes.len();
+        ensure!(total <= 128 << 20, "oversize history");
+        files.insert(path, bytes);
+    }
+    Ok(files)
+}
+
+type Owner<'a> = &'a dyn Fn(&str, &str) -> bool;
+
+fn legacy_copy(home: &Path, dir: &Path, pilot: bool, owner: Owner) -> Result<Vec<Change>> {
+    let mut files = inventory(dir, true)?;
+    let receipt = dir.join("restore.json");
+    let data = files.remove(&receipt).context("missing restore.json")?;
+    let doc: Value = serde_json::from_slice(&data)?;
+    let mut expected = BTreeMap::new();
+    let name = dir.file_name().unwrap().to_str().context("backup name")?;
+    let suffix = name.strip_prefix("backup-").context("not backup")?;
+    let hex = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let records = if pilot {
+        ensure!(hex(suffix), "bad BP identifier");
+        &doc
+    } else {
+        let valid = suffix.len() == 6 && suffix.bytes().all(|b| b.is_ascii_alphanumeric());
+        let hash = doc["fingerprint"].as_str().unwrap_or("");
+        ensure!(valid && hex(hash), "bad BF identifier");
+        &doc["changes"]
+    };
+    let rows = records.as_array().context("invalid changes")?;
+    let base = std::env::current_dir()?.canonicalize()?;
+    for c in rows {
+        let p = Path::new(c["path"].as_str().context("missing path")?);
+        let path = if pilot {
+            p.strip_prefix(home).or_else(|_| p.strip_prefix(&base))?
+        } else {
+            p
+        };
+        let key = slash(path)?.to_lowercase();
+        let row = if pilot { c } else { &doc["files"][&key] };
+        let id = row["id"].as_str().unwrap_or("");
+        ensure!(owner(&key, id), "unrecognized backup file");
+        let before = row.get("before").context("missing before")?;
+        let after = row.get("after").context("missing after")?;
+        let write = after.as_str().is_some_and(hex);
+        ensure!(write || after.is_null(), "bad digest");
+        let action = match (before.is_null(), write) {
+            (true, true) => "create",
+            (false, true) => "replace",
+            (false, false) => "retire",
+            _ => bail!("empty entry"),
+        };
+        ensure!(pilot || c["action"] == action, "action mismatch");
+        let unique = expected.insert(key, before).is_none();
+        ensure!(unique, "duplicate entry");
+    }
+    let count = doc["files"].as_object().map_or(0, |m| m.len());
+    ensure!(pilot || count == rows.len(), "unmatched files");
+    let mut changes = Vec::new();
+    expected.retain(|_, v| !v.is_null());
+    ensure!(!expected.is_empty(), "empty receipt");
+    for (path, bytes) in files {
+        let key = slash(path.strip_prefix(dir)?)?.to_lowercase();
+        let hash = expected.remove(&key).context("extra file")?;
+        ensure!(hash == &sha256(&bytes), "modified backup");
+        changes.push(Change::new(path, Some(bytes), None));
+    }
+    ensure!(expected.is_empty(), "backup incomplete");
+    changes.push(Change::new(receipt, Some(data), None));
+    Ok(changes)
+}
+
+impl Audit {
+    pub fn checked<T>(&mut self, key: &str, result: Result<T>) -> Option<T> {
+        let fail = |e: anyhow::Error| self.blocked.insert(key.into(), e.to_string());
+        result.map_err(fail).ok()
+    }
+    pub fn history(&mut self, home: &Path, owner: &str, known: Owner) -> Result<Vec<Change>> {
+        let mut changes = Vec::new();
+        let base = safe(home, owner)?;
+        if !base.try_exists()? {
+            return Ok(changes);
+        }
+        let mut clean = true;
+        for child in fs::read_dir(&base)? {
+            let path = child?.path();
+            let leaf = path.file_name().unwrap().to_string_lossy();
+            let key = format!("{owner}/{leaf}");
+            if leaf == "install.lock" {
+                let bytes = read_file(&path, retirement_file(&path)?, 0)?;
+                changes.push(Change::new(path, Some(bytes), None));
+            } else if leaf.starts_with("backup-") {
+                let batch = legacy_copy(home, &path, owner == "bridgepilot", known);
+                let files = self.checked(&key, batch);
+                clean &= files.is_some();
+                changes.extend(files.into_iter().flatten());
+            } else {
+                self.kept.insert(key, "unclaimed entry".into());
+                clean = false;
+            }
+        }
+        changes.sort_by(|a, b| a.path.cmp(&b.path));
+        for c in &changes {
+            let parents = c.path.ancestors().skip(1).take_while(|p| *p != base);
+            for p in parents {
+                self.empty.entry(p.into()).or_insert(dir_id(p)?);
+            }
+        }
+        if clean {
+            self.empty.insert(base.clone(), dir_id(&base)?);
+        }
+        Ok(changes)
+    }
+}
+
 pub fn task_command() -> Result<Command> {
     let root = PathBuf::from(std::env::var_os("SystemRoot").context("SystemRoot")?);
     Ok(Command::new(root.join("System32/schtasks.exe")))
@@ -67,6 +209,7 @@ pub fn report(result: Result<Value>, check: bool) -> Result<()> {
 
 #[derive(Default, serde::Serialize)]
 pub struct Audit {
+    pub empty: BTreeMap<PathBuf, ((u32, u64), u64)>,
     pub kept: BTreeMap<String, String>,
     pub blocked: BTreeMap<String, String>,
     pub review: BTreeMap<String, String>,
@@ -75,20 +218,19 @@ pub struct Audit {
 impl Audit {
     pub fn decide(&mut self, run: &Run) -> Result<()> {
         for key in run.retire.iter().chain(&run.preserve) {
-            self.review
-                .remove(key)
-                .with_context(|| format!("invalid or duplicate choice: {key}"))?;
+            let found = self.review.remove(key).is_some();
+            ensure!(found, "invalid or duplicate choice: {key}");
         }
-        for key in &run.preserve {
-            self.kept.insert(key.clone(), "user".into());
-        }
+        let kept = run.preserve.iter().map(|k| (k.clone(), "user".into()));
+        self.kept.extend(kept);
         Ok(())
     }
-    pub fn result(&self, mut out: Value, run: &Run, changes: &[Change], empty: bool) -> Value {
+    pub fn result(&self, mut out: Value, run: &Run, changes: &[Change]) -> Value {
         let status = &out["status"];
         let mut writes = changes.iter().filter(|c| c.after.is_some());
         let replace = writes.clone().any(|c| c.before.is_some());
-        let retired = empty || changes.iter().any(|c| c.after.is_none());
+        let prune = !self.empty.is_empty() || out["moves"][0]["link"] == true;
+        let retired = prune || changes.iter().any(|c| c.after.is_none());
         let install = match status.as_str() {
             Some("blocked") => "blocked",
             _ if writes.next().is_none() => "current",
@@ -97,15 +239,14 @@ impl Audit {
             _ => "installed",
         };
         let pending = !self.review.is_empty() || !self.blocked.is_empty() || status == "blocked";
-        let cleanup = if pending || (retired && status == "planned") {
-            "pending"
-        } else if retired || !run.preserve.is_empty() {
-            "completed"
-        } else {
-            "clean"
+        let cleanup = match (pending, retired, status.as_str()) {
+            (true, _, _) | (_, true, Some("planned")) => "pending",
+            (_, false, _) if run.preserve.is_empty() => "clean",
+            _ => "completed",
         };
         out["install_status"] = json!(install);
         out["cleanup_status"] = json!(cleanup);
+        out["empty"] = json!(self.empty.keys().collect::<Vec<_>>());
         out["approved"] = json!(run.retire);
         out["kept"] = json!(self.kept);
         out["review"] = json!(self.review);
@@ -241,6 +382,57 @@ pub fn file_info(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     Ok(info)
 }
 
+pub fn dir_id(path: &Path) -> Result<((u32, u64), u64)> {
+    check_path(path)?;
+    let dir = metadata_handle(path)?;
+    let meta = dir.metadata()?;
+    ensure!(meta.is_dir() && !linked(&meta), "invalid runtime directory");
+    Ok((identity(&dir)?, meta.creation_time()))
+}
+
+pub fn junction(file: &File) -> Result<(String, String)> {
+    use windows_sys::Win32::System::{
+        IO::DeviceIoControl, Ioctl::FSCTL_GET_REPARSE_POINT,
+        SystemServices::IO_REPARSE_TAG_MOUNT_POINT,
+    };
+    let mut data = vec![0u8; 16 * 1024];
+    let mut size = 0;
+    win32(unsafe {
+        DeviceIoControl(
+            file.as_raw_handle(),
+            FSCTL_GET_REPARSE_POINT,
+            std::ptr::null(),
+            0,
+            data.as_mut_ptr().cast(),
+            data.len() as u32,
+            &mut size,
+            std::ptr::null_mut(),
+        )
+    })?;
+    data.truncate(size as usize);
+    ensure!(data.len() >= 16, "truncated reparse data");
+    let tag = u32::from_le_bytes(data[..4].try_into()?);
+    ensure!(tag == IO_REPARSE_TAG_MOUNT_POINT, "not a junction");
+    let word = |n: usize| u16::from_le_bytes([data[n], data[n + 1]]) as usize;
+    let start = 16 + word(8);
+    let end = start + word(10);
+    let aligned = start % 2 == 0 && end % 2 == 0;
+    let bounds = word(4) + 8 == data.len() && end <= data.len();
+    ensure!(aligned && bounds, "invalid junction");
+    let units = data[start..end]
+        .chunks_exact(2)
+        .map(|s| u16::from_le_bytes([s[0], s[1]]))
+        .collect::<Vec<_>>();
+    let target = String::from_utf16(&units)?;
+    let local = target
+        .strip_prefix(r"\??\")
+        .context("non-local reparse point")?;
+    let bytes = local.as_bytes();
+    let drive = bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1..3] == *b":\\";
+    ensure!(drive, "volume mount or non-local target");
+    Ok((local.to_string(), sha256(&data)))
+}
+
 pub fn identity(f: &File) -> io::Result<(u32, u64)> {
     let info = file_info(f)?;
     let index = u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow);
@@ -310,7 +502,16 @@ pub fn verify_bytes(path: &Path, expected: Option<&[u8]>) -> Result<()> {
     Ok(())
 }
 
-// Lock files stay at a stable location even after the last handle closes.
+// Never truncate or unlink an existing entry. Windows removes our new lock on close.
+pub fn profile_lock(home: &Path) -> Result<File> {
+    let path = safe(home, ".bridgepilot-install.lock")?;
+    let flags = FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true).share_mode(0);
+    Ok(options.custom_flags(flags).open(write_path(&path)?)?)
+}
+
+// Project and Memory locks have stable paths.
 pub fn lock(path: &Path) -> Result<File> {
     let path = write_path(path)?;
     let mut opts = OpenOptions::new();

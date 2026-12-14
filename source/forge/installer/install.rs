@@ -1,6 +1,6 @@
 //! Install one project, the factory mirror, or a user profile. The default is a read-only plan.
 use anyhow::{Context, Result, ensure};
-use bridge_utility::{Audit, check_path, identity, read_file, retirement_file};
+use bridge_utility::{Audit, check_path, dir_id};
 use bridge_utility::{
     Change, apply, build_id, checked, checkout, codex_home, fingerprint, linked, lock, read, safe,
     sha256, tool_identity, verify_bytes, verify_sources, write,
@@ -93,9 +93,13 @@ impl Asset {
     fn known(&self, digest: &str, bytes: &[u8]) -> bool {
         let matches =
             |s: &str| self.sha256.as_deref() == Some(s) || self.history.iter().any(|h| h == s);
+        let known = |text: &str| matches(&sha256(text.as_bytes()));
+        let test = |t: &str| known(t) || known(&format!("\u{feff}{t}"));
         matches(digest)
-            || std::str::from_utf8(utf8(bytes))
-                .is_ok_and(|s| matches(&sha256(s.replace("\r\n", "\n").as_bytes())))
+            || std::str::from_utf8(utf8(bytes)).is_ok_and(|s| {
+                let lf = s.replace("\r\n", "\n");
+                !lf.starts_with('\u{feff}') && (test(&lf) || test(&lf.replace('\n', "\r\n")))
+            })
     }
 }
 
@@ -107,8 +111,18 @@ fn utf8(data: &[u8]) -> &[u8] {
 }
 
 fn relative(root: &Path, file: &Path) -> Result<String> {
-    let name = file.strip_prefix(root)?.to_str().context("invalid path")?;
-    Ok(name.replace('\\', "/"))
+    if let Ok(rel) = file.strip_prefix(root) {
+        return bridge_utility::slash(rel);
+    }
+    let base = root.parent().context("missing profile")?;
+    let rel = bridge_utility::slash(file.strip_prefix(base)?)?;
+    Ok(format!("~/{rel}"))
+}
+fn legacy_path(root: &Path, key: &str) -> Result<PathBuf> {
+    match key.strip_prefix("~/") {
+        Some(name) => safe(root.parent().context("no profile")?, name),
+        None => safe(root, key),
+    }
 }
 fn ancestors(dirs: &mut BTreeSet<PathBuf>, file: &Path, base: &Path) {
     for p in file.ancestors().skip(1).take_while(|p| p.starts_with(base)) {
@@ -119,40 +133,23 @@ fn ancestors(dirs: &mut BTreeSet<PathBuf>, file: &Path, base: &Path) {
 impl Asset {
     fn inventory(&self, root: &Path, files: &mut Files) -> Result<bool> {
         let key = &self.target;
-        let base = safe(root, key)?;
+        let base = legacy_path(root, key)?;
         if !base.try_exists()? {
             return Ok(false);
         }
-        ensure!(
-            (self.tree || self.empty_only) == base.is_dir(),
-            "unexpected type"
-        );
+        let directory = self.tree || self.empty_only;
+        ensure!(directory == base.is_dir(), "unexpected type");
         if self.empty_only {
             return Ok(false);
         }
-        let mut total = 0;
-        for entry in walkdir::WalkDir::new(&base).follow_root_links(false) {
-            let file = entry?.into_path();
-            ensure!(!linked(&fs::symlink_metadata(&file)?), "linked child");
-            if file.is_dir() {
-                continue;
-            }
-            let name = relative(root, &file)?;
-            let bytes = read_file(&file, retirement_file(&file)?, LIMIT)?;
-            total += bytes.len();
-            ensure!(total <= 128 << 20, "oversize historical tree");
+        for (file, bytes) in bridge_utility::inventory(&base, false)? {
             let hash = sha256(&bytes);
-            files.insert(name, (bytes, hash));
+            files.insert(relative(root, &file)?, (bytes, hash));
         }
         if !self.tree {
             let (bytes, hash) = files.get(key).context("missing asset")?;
-            return Ok(match self.mode {
-                Mode::Retire => self.known(hash, bytes),
-                Mode::ProfileLegacy if key.ends_with(".py") || key == "settings.json" => {
-                    self.known(hash, bytes)
-                }
-                _ => self.history.contains(hash),
-            });
+            let text = self.mode == Mode::Retire || key.ends_with(".py") || key == "settings.json";
+            return Ok(self.history.contains(hash) || text && self.known(hash, bytes));
         }
         let mut tree = String::new();
         for (name, (_, hash)) in files.iter() {
@@ -166,13 +163,6 @@ impl Asset {
         }
         Ok(false)
     }
-}
-
-// Extra fields may be user additions. Only the verified completion marker can stand alone.
-fn only_fields(value: &Value, allowed: &[&str]) -> bool {
-    value
-        .as_object()
-        .is_some_and(|m| m.keys().all(|k| allowed.contains(&k.as_str())))
 }
 
 fn finished(base: &str, files: &Files) -> Result<bool> {
@@ -198,19 +188,10 @@ fn finished(base: &str, files: &Files) -> Result<bool> {
         let oid = commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit());
         let valid = oid && row["commit"] == commit && row["previous_attempt"].is_null();
         ensure!(valid, "missing commit or history");
-        let identity = ["schema", "repository", "tag", "version", "product"];
-        let result = ["status", "operation", "publication_verified", "commit"];
-        let state = [
-            "schema",
-            "status",
-            "commit",
-            "plan",
-            "result",
-            "previous_attempt",
-        ];
-        original = only_fields(&row, &state)
-            && only_fields(p, &identity)
-            && only_fields(r, &[identity.as_slice(), &result].concat());
+        // All required fields were verified above. Extra fields can be personal annotations.
+        let exact = |v: &Value, n| v.as_object().is_some_and(|m| m.len() == n);
+        let state_fields = 5 + usize::from(row.get("previous_attempt").is_some());
+        original = exact(&row, state_fields) && exact(p, 5) && exact(r, 9);
     }
     Ok(original)
 }
@@ -368,6 +349,25 @@ impl Install {
         if previous.as_ref() != Some(&data) {
             plan.changes.push(Change::new(path, previous, Some(data)));
         }
+        if args.user {
+            let known = |key: &str, id: &str| {
+                let Some(a) = self.assets.get(id) else {
+                    return id == "installed-tools" && key == state;
+                };
+                let owned = matches!(a.mode, Mode::User | Mode::UserTool | Mode::ProfileLegacy);
+                let path = Path::new(key);
+                let nested = a.tree && path.starts_with(a.target.to_lowercase());
+                let same = |t: &Asset| t.target.eq_ignore_ascii_case(key);
+                owned && (same(a) || nested || a.pair.iter().any(|p| same(&self.assets[p])))
+            };
+            let dir = "bridgeforge/install";
+            for c in plan.audit.history(&self.root, dir, &known)? {
+                let key = relative(&self.root, &c.path)?;
+                let hash = c.before.as_deref().map(sha256);
+                plan.record("legacy.install", &key, &hash, &None)?;
+                plan.changes.push(c);
+            }
+        }
         self.legacy(&mut plan, prior_audit)?;
         if args.project.is_some() {
             self.check_project(&mut plan)?;
@@ -381,8 +381,7 @@ impl Install {
                 }
                 let to = safe(&self.root, format!(".runtime/keep-{name}"))?;
                 if args.migrate_runtime && !to.try_exists()? {
-                    let id = dir_id(&from)?;
-                    plan.moves.push(Relocation { id, from, to });
+                    plan.moves.push(Relocation::new(from, to, false)?);
                 } else {
                     plan.gaps.push(format!("review migration: .runtime/{name}"));
                 }
@@ -402,29 +401,46 @@ impl Install {
             _ => Mode::ProjectLegacy,
         };
         let in_scope = |a: &Asset| a.mode == mode || (!self.args.user && a.mode == Mode::Retire);
+        let profile = env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".codex"));
         let mut dirs = BTreeSet::new();
         for (id, a) in &self.assets {
             if !in_scope(a) || a.pair.as_ref().is_some_and(|p| p < id) {
                 continue;
             }
             let target = &a.target;
-            let mut files = Files::new();
-            let mut group = std::iter::once(a).chain(a.pair.iter().map(|p| &self.assets[p]));
-            let check = group.try_fold(true, |ok, m| -> Result<bool> {
-                let trusted = m.inventory(root, &mut files)?;
-                Ok(ok && trusted)
-            });
-            let trusted = match check {
-                Ok(v) => v,
-                Err(e) => {
-                    plan.audit.blocked.insert(target.clone(), e.to_string());
-                    continue;
+            if target.starts_with("~/") && profile.as_ref() != Some(root) {
+                continue;
+            }
+            if id == "legacy.profile.skills-link" {
+                let from = root.join(target);
+                let temp = ".bridgeforge-link.retiring";
+                let to = root.join(temp);
+                if prior.is_none() && !bridge_utility::absent(&to) {
+                    plan.audit.blocked.insert(temp.into(), "occupied".into());
+                } else if !bridge_utility::absent(&from) {
+                    let step = Relocation::new(from, to, true);
+                    plan.moves.extend(plan.audit.checked(target, step));
                 }
+                continue;
+            }
+            let mut files = Files::new();
+            let group = std::iter::once(a).chain(a.pair.iter().map(|p| &self.assets[p]));
+            let verify = |m: &Asset| m.inventory(root, &mut files);
+            let check = group.map(verify).try_fold(true, |ok, v| v.map(|b| ok && b));
+            let Some(trusted) = plan.audit.checked(target, check) else {
+                continue;
             };
             if files.is_empty() {
-                let p = root.join(target);
-                if (a.empty_only || a.tree && target.starts_with(".runtime/")) && p.is_dir() {
-                    dirs.insert(p);
+                let p = legacy_path(root, target)?;
+                let tree = a.tree && (target.starts_with(".runtime/") || target.starts_with("~/"));
+                if (a.empty_only || tree) && p.is_dir() {
+                    let shared = ["bin", "scripts", ".cache", "backups"].contains(&target.as_str());
+                    let base = root.join("bridgeforge/install");
+                    let mut copies = plan.changes.iter().flat_map(|c| c.path.strip_prefix(&base));
+                    let prior_copy = copies.any(|p| p.iter().nth(1) == Some(target.as_ref()));
+                    if !shared || prior_copy || fs::read_dir(&p)?.next().is_some() {
+                        dirs.insert(p);
+                    }
                 }
                 continue;
             }
@@ -439,18 +455,15 @@ impl Install {
                     old.review.contains_key(&name) || self.args.run.preserve.contains(&name)
                 });
                 if !trusted || deferred {
-                    let reason = if a.pair.is_some() {
-                        "unverified, modified or incomplete pair"
-                    } else {
-                        "unverified or edited"
-                    };
+                    let pair = a.pair.as_ref();
+                    let reason = pair.map_or("edited or unknown", |_| "unverified pair");
                     plan.audit.review.insert(name.clone(), reason.into());
                     if !chosen(&name) {
                         continue;
                     }
                 }
-                let file = safe(root, name)?;
-                ancestors(&mut dirs, &file, &root.join(target));
+                let file = legacy_path(root, &name)?;
+                ancestors(&mut dirs, &file, &legacy_path(root, target)?);
                 plan.changes.push(Change::new(file, Some(bytes), None));
             }
         }
@@ -464,7 +477,7 @@ impl Install {
             let mut empty = !written.any(|c| c.path.starts_with(&p));
             for child in fs::read_dir(&p)? {
                 let file = child?.path();
-                if !plan.empty.contains_key(&file) && !plan.retiring(&file) {
+                if !plan.audit.empty.contains_key(&file) && !plan.retiring(&file) {
                     empty = false;
                     let key = relative(root, &file)?;
                     if !plan.inputs.contains_key(&key.to_lowercase()) {
@@ -473,7 +486,7 @@ impl Install {
                 }
             }
             if empty {
-                plan.empty.insert(p.clone(), dir_id(&p)?);
+                plan.audit.empty.insert(p.clone(), dir_id(&p)?);
             }
         }
         Ok(())
@@ -492,9 +505,8 @@ impl Install {
             let path = entry?.into_path();
             let link = linked(&fs::symlink_metadata(&path)?);
             ensure!(!link, "link in .codex: {}", path.display());
-            let json = path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+            let ext = path.extension();
+            let json = ext.is_some_and(|e| e.eq_ignore_ascii_case("json"));
             if json && path != codex.join("hooks.json") && !plan.retiring(&path) {
                 plan.gaps.push(relative(&self.root, &path)?);
             }
@@ -577,9 +589,7 @@ fn merge_hooks(current: &str, template: &str, factory: bool, history: &[String])
     ensure!(unique, "duplicate JSON field in hooks");
     let hooks = doc.get_mut("hooks").context("missing hooks object")?;
     let mut events = hooks.as_object().context("invalid hooks")?.clone();
-    let target = desired["hooks"]
-        .as_object()
-        .context("invalid hook template")?;
+    let target = desired["hooks"].as_object().context("invalid template")?;
     let mut seen = BTreeSet::new();
     for (event, groups) in events.iter_mut() {
         let groups = groups.as_array_mut().context("invalid hook groups")?;
@@ -617,9 +627,8 @@ fn merge_hooks(current: &str, template: &str, factory: bool, history: &[String])
     for (event, groups) in target {
         let new = groups.as_array().context("invalid hook list")?;
         let list = events.entry(event).or_insert_with(|| json!([]));
-        list.as_array_mut()
-            .unwrap()
-            .splice(0..0, new.iter().cloned());
+        let groups = list.as_array_mut().context("invalid group")?;
+        groups.splice(0..0, new.iter().cloned());
     }
     if hooks.as_object() == Some(&events) {
         return Ok(current.into());
@@ -628,30 +637,45 @@ fn merge_hooks(current: &str, template: &str, factory: bool, history: &[String])
     Ok(serde_json::to_string_pretty(&doc)? + "\n")
 }
 
-fn dir_id(path: &Path) -> Result<((u32, u64), u64)> {
-    use std::os::windows::fs::MetadataExt;
-    check_path(path)?;
-    let dir = bridge_utility::metadata_handle(path)?;
-    let meta = dir.metadata()?;
-    ensure!(meta.is_dir() && !linked(&meta), "invalid runtime directory");
-    Ok((identity(&dir)?, meta.creation_time()))
+fn link_handle(path: &Path, rollback: bool) -> Result<(fs::File, Value)> {
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_READ_ATTRIBUTES};
+    check_path(path.parent().context("missing link parent")?)?;
+    let file = bridge_utility::open_entry(path, DELETE | FILE_READ_ATTRIBUTES, 0)?;
+    let (target, hash) = bridge_utility::junction(&file)?;
+    let dest = Path::new(&target);
+    let stale = dest.ends_with("BridgeForge") && bridge_utility::absent(dest);
+    ensure!(rollback || stale, "not a stale Forge junction");
+    let token = json!([bridge_utility::identity(&file)?, hash]);
+    Ok((file, token))
 }
 
 #[derive(Serialize)]
 struct Relocation {
     from: PathBuf,
     to: PathBuf,
-    id: ((u32, u64), u64),
+    id: Value,
+    link: bool,
 }
 
 impl Relocation {
+    fn new(from: PathBuf, to: PathBuf, link: bool) -> Result<Self> {
+        ensure!(bridge_utility::absent(&to), "occupied destination");
+        let id = Self::token(&from, link, false)?;
+        Ok(Self { from, to, id, link })
+    }
+    fn token(path: &Path, link: bool, rollback: bool) -> Result<Value> {
+        if link {
+            return Ok(link_handle(path, rollback)?.1);
+        }
+        Ok(json!(dir_id(path)?))
+    }
     fn rename(&self, reverse: bool) -> Result<()> {
         let (mut from, mut to) = (&self.from, &self.to);
         if reverse {
             std::mem::swap(&mut from, &mut to);
         }
         check_path(to)?;
-        let ready = dir_id(from)? == self.id && !to.try_exists()?;
+        let ready = Self::token(from, self.link, reverse)? == self.id && !to.try_exists()?;
         ensure!(ready, "directory changed: {}", from.display());
         atomicwrites::move_atomic(from, to)?;
         Ok(())
@@ -667,18 +691,16 @@ struct Plan {
     gaps: Vec<String>,
     inputs: BTreeMap<String, Value>,
     audit: Audit,
-    empty: BTreeMap<PathBuf, ((u32, u64), u64)>,
 }
 
 impl Plan {
     fn retiring(&self, path: &Path) -> bool {
-        self.changes
-            .iter()
-            .any(|c| c.path == path && c.after.is_none())
+        let deletes = |c: &Change| c.path == path && c.after.is_none();
+        self.changes.iter().any(deletes) || self.moves.iter().any(|m| m.from == path)
     }
 
     fn current(&self) -> bool {
-        self.changes.is_empty() && self.moves.is_empty() && self.empty.is_empty()
+        self.changes.is_empty() && self.moves.is_empty() && self.audit.empty.is_empty()
     }
 
     fn record(&mut self, id: &str, target: &str, before: &Digest, after: &Digest) -> Result<()> {
@@ -697,47 +719,55 @@ impl Plan {
         Ok(fingerprint([identity.as_bytes(), &details]))
     }
 
-    fn install(&mut self, setup: &Install, hash: &str, items: &[Value]) -> Result<PathBuf> {
+    fn install(&mut self, setup: &Install, hash: &str, items: &[Value]) -> Result<Option<PathBuf>> {
         let root = &setup.root;
-        let prefix = if setup.args.user { "" } else { ".runtime/" };
-        let location = safe(root, format!("{prefix}bridgeforge/install"))?;
-        let _lock = lock(&location.join("install.lock"))?;
+        let location = root.join(".runtime/bridgeforge/install");
+        let _lock = if setup.args.user {
+            bridge_utility::profile_lock(root)?
+        } else {
+            lock(&location.join("install.lock"))?
+        };
         let unchanged = || -> Result<bool> { Ok(setup.plan(None)?.digest(setup)? == hash) };
         ensure!(unchanged()?, "plan changed before backup");
-        let mut tmp = tempfile::Builder::new();
-        let backup = tmp.prefix("backup-").tempdir_in(&location)?.keep();
-        let mut files = BTreeMap::new();
-        for c in &self.changes {
-            let rel = c.path.strip_prefix(root)?;
-            let key = relative(root, &c.path)?.to_lowercase();
-            let entry = self.inputs.get(&key).context("missing change record")?;
-            files.insert(key, entry);
-            if let Some(data) = &c.before {
-                bridge_utility::backup(&safe(&backup, rel)?, data)?;
+        let backup = if setup.args.user {
+            None
+        } else {
+            let mut tmp = tempfile::Builder::new();
+            let backup = tmp.prefix("backup-").tempdir_in(&location)?.keep();
+            let mut files = BTreeMap::new();
+            for c in &self.changes {
+                let rel = c.path.strip_prefix(root)?;
+                let key = bridge_utility::slash(rel)?.to_lowercase();
+                let entry = self.inputs.get(&key).context("missing change record")?;
+                files.insert(key, entry);
+                if let Some(data) = &c.before {
+                    bridge_utility::backup(&safe(&backup, rel)?, data)?;
+                }
             }
-        }
-        let record = json!({"fingerprint":hash,"changes":items,"files":files,"moves":self.moves,"empty":self.empty});
-        let restore = serde_json::to_vec_pretty(&record)?;
-        write(&backup.join("restore.json"), &restore)?;
-        ensure!(unchanged()?, "plan changed during backup");
+            let record = json!({"fingerprint":hash,"changes":items,"files":files,"moves":self.moves,"empty":self.audit.empty});
+            let restore = serde_json::to_vec_pretty(&record)?;
+            write(&backup.join("restore.json"), &restore)?;
+            Some(backup)
+        };
+        ensure!(unchanged()?, "plan changed before install");
         let mut moved = Vec::new();
         let mut pruned = Vec::new();
         let applied = apply(&self.changes, || {
             for entry in &self.moves {
                 entry.rename(false)?;
                 moved.push(entry);
-                ensure!(dir_id(&entry.to)? == entry.id, "moved directory changed");
+                let token = Relocation::token(&entry.to, entry.link, false)?;
+                ensure!(token == entry.id, "moved directory changed");
             }
-            for (path, id) in self.empty.iter().rev() {
+            for (path, id) in self.audit.empty.iter().rev() {
                 ensure!(dir_id(path)? == *id, "changed: {}", path.display());
                 fs::remove_dir(path).with_context(|| path.display().to_string())?;
-                pruned.push(path);
+                pruned.push(path.clone());
             }
             let check = setup.plan(Some(&self.audit))?;
             let audit = &mut self.audit;
-            for key in check.audit.blocked.keys() {
-                ensure!(audit.blocked.contains_key(key), "new block: {key}");
-            }
+            let known = |k: &String| audit.blocked.contains_key(k);
+            ensure!(check.audit.blocked.keys().all(known), "new cleanup block");
             for change in &self.changes {
                 change.verify(&change.after)?;
             }
@@ -747,11 +777,16 @@ impl Plan {
             let kept = &audit.kept;
             audit.review.retain(|k, _| !kept.contains_key(k));
             audit.blocked = check.audit.blocked;
+            for link in moved.iter().filter(|m| m.link) {
+                let (handle, token) = link_handle(&link.to, false)?;
+                ensure!(token == link.id, "junction changed");
+                bridge_utility::dispose(&handle, 0)?;
+            }
             Ok(())
         });
         if let Err(err) = applied {
             for path in pruned.into_iter().rev() {
-                if let Err(error) = bridge_utility::directory(path, true) {
+                if let Err(error) = bridge_utility::directory(&path, true) {
                     eprintln!("Unrestored {}: {error}", path.display());
                 }
             }
@@ -760,7 +795,10 @@ impl Plan {
                     eprintln!("Unrestored {}: {error}", entry.to.display());
                 }
             }
-            return Err(err).with_context(|| format!("backup: {}", backup.display()));
+            if let Some(path) = backup {
+                return Err(err).with_context(|| format!("backup: {}", path.display()));
+            }
+            return Err(err);
         }
         Ok(backup)
     }
@@ -775,33 +813,28 @@ fn execute(setup: &Install) -> Result<Value> {
     let mut items = Vec::new();
     for c in &plan.changes {
         let path = relative(root, &c.path)?;
-        let action = match (&c.before, &c.after) {
-            (_, None) => "retire",
-            (None, _) => "create",
-            _ => "replace",
+        let item = match (&c.before, &c.after) {
+            (_, None) => {
+                let approved = run.retire.contains(&path);
+                let reason = if approved { "approved" } else { "obsolete" };
+                json!({"path":path,"action":"retire","reason":reason})
+            }
+            (None, _) => json!({"path":path,"action":"create"}),
+            _ => json!({"path":path,"action":"replace"}),
         };
-        let mut item = json!({"path":path,"action":action});
-        if c.after.is_none() {
-            item["reason"] = if run.retire.contains(&path) {
-                json!("approved")
-            } else {
-                json!("obsolete")
-            };
-        }
         items.push(item);
     }
     let (status, backup) = match &run.apply {
         _ if !plan.gaps.is_empty() => ("blocked", None),
         Some(expected) if *expected != hash => anyhow::bail!("plan changed; no files written"),
         _ if plan.current() => ("current", None),
-        Some(_) => ("applied", Some(plan.install(setup, &hash, &items)?)),
+        Some(_) => ("applied", plan.install(setup, &hash, &items)?),
         None => ("planned", None),
     };
     let output = json!({"root":root,"status":status,"fingerprint":hash,"changes":items,
-        "evidence":sha256(&serde_json::to_vec(&plan.inputs)?),"empty":plan.empty.keys().collect::<Vec<_>>(),
+        "evidence":sha256(&serde_json::to_vec(&plan.inputs)?),
         "moves":plan.moves,"gaps":plan.gaps,"backup":backup});
-    let empty_dirs = !plan.empty.is_empty();
-    Ok(plan.audit.result(output, run, &plan.changes, empty_dirs))
+    Ok(plan.audit.result(output, run, &plan.changes))
 }
 
 fn main() -> Result<()> {

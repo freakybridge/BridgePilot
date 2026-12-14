@@ -52,7 +52,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Check backup and local state' }
 适用于 BF 的 `--project`、`--user` 和 `--factory`，每个目标独立预览和应用，同版本也检查。BP 私有入口和旧清单由下文的 BP 安装命令处理。升级不调用普通 `cleanup`。
 
 1. 升级默认清理已淘汰的骨架资产，无须额外开关。CLI 只在当前安装范围内核对[退役清单](source/forge/installer/assets.toml)中的指定路径及原版摘要。BF 的 `changes` 中，`action=retire` 是删除清单，`reason=obsolete` 表示已淘汰原版，`reason=approved` 表示本次明确同意退役。另见 `empty` 中安排移除的空目录。
-2. 原版自动退役，修改过或无法确认原版的候选进入 `review`。只问“退役 / 保留”，未答保留并报告待处理，下次升级重新判断。不能仅凭 `settings.json` 这样的通用文件名认定归属。当前骨架、未登记的个人文件和原生 Memory 不参与退役。占用、链接等受阻项列在 `blocked`，不得强行删除。
+2. 原版自动退役，修改过或无法确认原版的候选进入 `review`。只问“退役 / 保留”，未答保留并报告待处理，下次升级重新判断。匹配历史文本时兼容 UTF-8 有无 BOM 和 LF、CRLF 换行，写入前仍核对原始字节。不能仅凭 `settings.json` 这样的通用文件名认定归属。当前骨架、未登记的个人文件和原生 Memory 不参与退役。占用、链接等受阻项列在 `blocked`，不得强行删除。
 3. 清理不分析调用关系。外部脚本或旧会话若仍调用已淘汰的文件，升级后可能找不到原路径。安装器不代改外部调用，旧参数 `--references-reviewed` 不影响清单。普通清理的进程保护、Memory 的计划任务管理和安装时对现行 Hook 的合并校验保持不变。
 4. 选择标识是 `review` 返回的相对路径。仅原样逐项传入 `--retire` 或 `--preserve`，现存的配对程序和收据一起选择。加上选择重新预览，核对 `evidence`、批准项、变化和最新指纹。下面的例子仅适用于预览已列出对应路径，且用户已明确选择退役的情形。
 
@@ -97,7 +97,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Target not current' }
 
 ## BF 个人环境
 
-BP 升级每批执行一次本节，包括指定项目时。单独维护个人环境也可直接执行。目标为当前 `CODEX_HOME`，未设置时为 `%USERPROFILE%\.codex`。在此补装或更新 `bridgeforge/bin/sync_memory.exe` 和摘要。偏好源为 `source/forge/installer/user-agents.md`，缺失时安装。已有的 `AGENTS.md` 差异默认保留并列入 `kept`，不妨碍安装工具。仅在明确要求替换个人偏好时在下方三步都加 `--replace-preferences`，先核对差异与备份。批量升级不传此选项。
+BP 升级每批执行一次本节，包括指定项目时。单独维护个人环境也可直接执行。目标为当前 `CODEX_HOME`，未设置时为 `%USERPROFILE%\.codex`。在此补装或更新 `bridgeforge/bin/sync_memory.exe` 和摘要。偏好源为 `source/forge/installer/user-agents.md`，缺失时安装。已有的 `AGENTS.md` 差异默认保留并列入 `kept`，不妨碍安装工具。仅在明确要求替换个人偏好时在下方三步都加 `--replace-preferences`，先核对差异，旧内容不会留下副本。批量升级不传此选项。
 
 ```powershell
 $userPlan = & .\.build\bridgeforge\cargo\release\install.exe --user --dry-run | ConvertFrom-Json
@@ -105,7 +105,7 @@ if ($LASTEXITCODE -ne 0 -or $userPlan.gaps.Count) { throw 'Review profile gaps f
 $userPlan.changes
 ```
 
-核对目标和备份要求后继续。
+核对目标、删除清单及[用户级恢复限制](#恢复与换机)后继续。
 
 ```powershell
 & .\.build\bridgeforge\cargo\release\install.exe --user --apply $userPlan.fingerprint
@@ -157,7 +157,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Factory update failed' }
 
 ## 恢复与换机
 
-实际写入前在目标的 `.runtime/bridgeforge/install/backup-*` 或个人目录的 `bridgeforge/install/backup-*` 保存被替换和删除文件以及 `restore.json`。命令失败先读回状态，核对自动回滚是否完整。若进程中断，用该次备份中的文件路径、改前和改后哈希逐个比对。只有仍等于该次写入结果的文件才可在授权后还原，创建项只删除本次创建且未再变动的文件。遇到并发改动保留现场。不要整体回滚 Git、覆盖其他用户文件或修改权限。
+**用户级安装完成后不保存恢复副本。** BP 私有 Skill 和 BF 用户级工具更新时，仅在内存中保存本次写入前的内容。命令执行失败会尝试回滚，外部并发改动不会被旧内容覆盖。成功后不能通过安装器撤销。进程被强制终止或断电会丢失内存中的回滚数据，应重新预览并核对差异。用户级 `backup` 为 `null`。此规则不改变 Memory 共享自己的冲突处理与恢复数据。
+
+- BP 处理 `bridgepilot/`，BF 处理 `bridgeforge/install/`。两者按各自的恢复清单、登记路径和文件摘要核验历史安装副本，退役符合条件的副本、空闲旧安装锁和可确认的空目录。缺件、混入其他文件、修改、联接和占用会阻止相应操作。新安装使用关闭时删除的临时锁。
+- 默认用户目录为 `%USERPROFILE%\.codex` 时，BF 还检查主目录的 `.bridgeforge-codex`、`bridgeforge-source`、`.bridgeforge-source`。主目录项在删除清单和选择中以 `~/` 开头。仓库及未确认归属的文件不会自动删除。自定义 `CODEX_HOME` 时不扩展到其父目录。现用 `.bridgepilot-source` 仍用于构建和升级。
+- 通用的 `bin`、`scripts`、`.cache` 和 `backups` 仅在能核实旧资产且清理后为空时退役。`moves` 中 `link=true` 表示登记过的失效目录联接。只移除联接本身，不遍历目标。目标仍存在、目标无法核实或临时路径冲突时保留并报告。
+
+**项目和工厂安装**在写入前将被替换和删除的文件及 `restore.json` 保存到目标的 `.runtime/bridgeforge/install/backup-*`。命令失败先读回状态，核对自动回滚是否完整。若进程中断，用该次备份中的文件路径、改前和改后哈希逐个比对。只有仍等于该次写入结果的文件才可在授权后还原，创建项只删除本次创建且未再变动的文件。遇到并发改动保留现场。不要整体回滚 Git、覆盖其他用户文件或修改权限。
 
 换机从已核实源码重新安装所需组件。恢复自有配置，在本机 Codex 中打开目标项目，逐仓预览后补齐本地工具。个人 Memory 共享须重新核对仓库、设备、授权和本机任务。旧版的项目管理、调度和用户档案不自动导入。
 
@@ -190,13 +196,13 @@ if ($LASTEXITCODE -ne 0) { throw 'BP install failed' }
 & .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe install --check
 ```
 
-BP 维护两个私有 Skill（`bridgepilot-update`、`bridgepilot-release`），退役旧版空锁 `skills/.bridgepilot.lock`，非空则报告用户决定。校验根 Cargo 清单、锁文件、BP 源码和 Skill，安装时只替换可由本检出同路径历史证明的旧版。被替换文件备份在 `bridgepilot/backup-<指纹>/`，按 `restore.json` 对照摘要。`install --check` 核对两个 Skill 并报告锁状态。校验成功后在新会话检查两个入口。维护工具留在源码根的 `.build/`，不安装常驻程序。
+BP 维护两个私有 Skill（`bridgepilot-update`、`bridgepilot-release`），退役旧版空锁 `skills/.bridgepilot.lock`，非空则报告用户决定。校验根 Cargo 清单、锁文件、BP 源码和 Skill，安装时只替换可由本检出同路径历史证明的旧版。安装前阅读[用户级恢复限制](#恢复与换机)，核对 `changes`、`empty` 以及 `blocked`。`install --check` 核对两个 Skill 并报告锁状态。校验成功后在新会话检查两个入口。维护工具留在源码根的 `.build/`，不安装常驻程序。
 
 ### 旧版首次切换
 
 BP 10 起，`targets` 不再依赖个人仓库清单。旧入口若先报 `repositories.txt missing`，无需创建空文件或补登记。取得本机更新授权后先在专用检出核实唯一官方来源、真实 Git 根、干净 main。按上一节安全快进到包含新入口的正式提交（不使用未发布的开发树），再从新提交直接执行第 3 步。检查两个私有 Skill 的安装结果，加载新版升级 Skill，从“原生发现”接续本次原始限制。若原任务处于暂停状态，须先取得恢复指令。
 
-BP 安装命令的 `review` 返回相对路径列表。每次检查只报告旧 `.runtime/keep-config/repositories.txt` 路径，不解析内容，不参与选仓。发现时只问“退役 / 保留”，无答复和保留均不动，下次重问。将选择原样传给 `bridgepilot-maintenance.exe install --dry-run`，例如 `--preserve .runtime/keep-config/repositories.txt`。选择退役时改用 `--retire`。复查预览后以同样选择和最新 `--apply <fingerprint>` 应用，随后去掉选择执行 `install --check`。只有明确选择退役才读取旧清单的原始字节用于摘要与备份。链接、权限或归属不明时保留并报告。不得删除父目录、生成替代名单或将历史地址写入其他配置。只读预览和发布均不执行退役。
+BP 安装命令的 `review` 返回相对路径列表。每次检查只报告旧 `.runtime/keep-config/repositories.txt` 路径，不解析内容，不参与选仓。发现时只问“退役 / 保留”，无答复和保留均不动，下次重问。将选择原样传给 `bridgepilot-maintenance.exe install --dry-run`，例如 `--preserve .runtime/keep-config/repositories.txt`。选择退役时改用 `--retire`。复查预览后以同样选择和最新 `--apply <fingerprint>` 应用，随后去掉选择执行 `install --check`。只有明确选择退役才读取旧清单的原始字节用于摘要与本次回滚。链接、权限或归属不明时保留并报告。不得删除父目录、生成替代名单或将历史地址写入其他配置。只读预览和发布均不执行退役。
 
 ### 原生项目发现
 

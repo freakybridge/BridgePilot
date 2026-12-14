@@ -66,3 +66,4 @@
 | TODO-060 | 2026-12-14 | BP 取消个人仓库清单，升级和发布通过 Codex 原生项目列表及受管公共区核实下游，支持旧版无清单切换 | 待执行 | 原需求 | [需求：BridgePilot 升级改造 V2 · Codex 原生项目发现与选择](../1_delivery/bridgepilot-update/requirements_2026-12-14_native-project-discovery.md) |
 | TODO-061 | 2026-12-14 | 由 CLI 独立核查历史资产、处理当次决定并分别报告安装与清理结果 | 进行中 | 原需求 | [需求：BridgePilot V3 · CLI 负责历史资产清理](../1_delivery/upgrade-cleanup/requirements_2026-12-14_cli-cleanup-v3.md) |
 | TODO-062 | 2026-12-14 | V4 升级按清单自动退役骨架原版，修改或未核实的候选询问，取消引用分析 | 待验证 | 原需求 | [需求：BridgePilot V4 · 按历史原版清单退役](../1_delivery/upgrade-cleanup/requirements_2026-12-14_asset-retirement-v4.md) |
+| TODO-063 | 2026-12-14 | V5 修复原版识别并扩展用户目录清理，升级后不留用户级安装恢复副本 | 进行中 | 原需求 | [需求：BridgePilot V5 · 用户目录清理与无长期副本升级](../1_delivery/upgrade-cleanup/requirements_2026-12-14_profile-cleanup-v5.md) |

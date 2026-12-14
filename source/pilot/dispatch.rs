@@ -1,8 +1,8 @@
 //! BP owns selection and the two personal skills. BF owns its separate profile and project plans.
 use anyhow::{Context, Result, ensure};
 use bridge_utility::{
-    Change, apply, checked, checkout, codex_home, directory, git, lock, output_line, public_block,
-    read, safe, sha256, verify_bytes, verify_sources,
+    Change, apply, checked, checkout, codex_home, directory, git, output_line, public_block, read,
+    safe, sha256, verify_bytes, verify_sources,
 };
 use clap::Parser;
 use serde_json::{Value, json};
@@ -277,71 +277,65 @@ fn install(root: &Path, run: &bridge_utility::Run) -> Result<Value> {
     let old = ".runtime/keep-config/repositories.txt";
     for (base, key) in [(root, old), (&home, "skills/.bridgepilot.lock")] {
         let path = base.join(key);
-        if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        {
+        if bridge_utility::absent(&path) {
             continue;
         }
-        let file = match bridge_utility::retirement_file(&path) {
-            Ok(f) => f,
-            Err(e) => {
-                audit.blocked.insert(key.into(), e.to_string());
-                continue;
-            }
+        let file = bridge_utility::retirement_file(&path);
+        let Some(f) = audit.checked(key, file) else {
+            continue;
         };
-        if key == old || run.check || file.metadata()?.len() != 0 {
+        if key == old || run.check || f.metadata()?.len() != 0 {
             audit.review.insert(key.into(), "obsolete file".into());
             if !run.retire.iter().any(|k| k == key) {
                 continue;
             }
         }
-        let bytes = bridge_utility::read_file(&path, file, LIMIT)?;
+        let bytes = bridge_utility::read_file(&path, f, LIMIT)?;
         changes.push(Change::new(path, Some(bytes), None));
     }
-    let preview = run.check || run.dry_run;
-    if !preview && run.apply.is_none() {
-        ensure!(run.retire.is_empty(), "preview retirements first");
-    }
+    let paths = SKILLS.map(|(n, _)| format!("skills/{n}/skill.md"));
+    let known = |k: &str, _: &str| {
+        k == old || k == "skills/.bridgepilot.lock" || paths.iter().any(|p| p == k)
+    };
+    changes.extend(audit.history(&home, "bridgepilot", &known)?);
     audit.decide(run)?;
     let files: Vec<_> = changes.iter().map(|c| json!({
         "path":c.path,"before":c.before.as_deref().map(sha256),"after":c.after.as_deref().map(sha256)
     })).collect();
     let scope = (&home, &files, &audit, SKILLS.map(|(_, s)| sha256(s)));
     let fingerprint = sha256(&serde_json::to_vec(&scope)?);
-    let bound = run.apply.as_ref().is_none_or(|s| s == &fingerprint);
+    let bound = run.apply.as_deref().is_none_or(|s| s == fingerprint);
     ensure!(bound, "BP plan changed");
-    let mut backup = None;
-    let status = if changes.is_empty() {
+    let status = if changes.is_empty() && audit.empty.is_empty() {
         "current"
-    } else if preview {
+    } else if run.check || run.dry_run {
         "planned"
     } else {
-        let _lock = lock(&safe(&home, "bridgepilot/install.lock")?)?;
-        let dir = safe(&home, format!("bridgepilot/backup-{fingerprint}"))?;
+        let cleanup = changes.iter().any(|c| c.after.is_none()) || !audit.empty.is_empty();
+        ensure!(!cleanup || run.apply.is_some(), "preview retirements first");
+        let _lock = bridge_utility::profile_lock(&home)?;
         for c in &changes {
             c.verify(&c.before)?;
-            if let Some(data) = &c.before {
+            if c.before.is_some() {
                 bridge_utility::single_file(&c.path)?;
-                let personal = c.path.strip_prefix(&home);
-                let rel = personal.or_else(|_| c.path.strip_prefix(root))?;
-                bridge_utility::backup(&safe(&dir, rel)?, data)?;
-                backup = Some(dir.clone());
             }
-        }
-        if backup.is_some() {
-            bridge_utility::backup(&dir.join("restore.json"), &serde_json::to_vec(&files)?)?;
         }
         apply(&changes, || {
             for c in &changes {
                 c.verify(&c.after)?;
             }
-            skill_changes(root, &home, true).map(drop)
-        })
-        .with_context(|| format!("BP recovery path: {}", dir.display()))?;
+            skill_changes(root, &home, true)?;
+            for (path, id) in audit.empty.iter().rev() {
+                ensure!(bridge_utility::dir_id(path)? == *id, "directory changed");
+                std::fs::remove_dir(path)?;
+            }
+            Ok(())
+        })?;
         "applied"
     };
     let result = json!({"status":status,"skills":SKILLS.map(|(n,_)|n),"changed":changes.len(),"skills_root":home.join("skills"),
-        "changes":files,"fingerprint":fingerprint,"backup":backup});
-    let mut out = audit.result(result, run, &changes, false);
+        "changes":files,"fingerprint":fingerprint,"backup":null});
+    let mut out = audit.result(result, run, &changes);
     out["review"] = json!(audit.review.keys().collect::<Vec<_>>());
     Ok(out)
 }

@@ -1,7 +1,7 @@
 //! Windows cleanup by verified handles. Never follow a reparse point or change an ACL.
 use anyhow::{Context, Result, ensure};
 use bridge_utility::{
-    check_path, checkout, directory, exit_on_identity, identity, linked, metadata_handle,
+    check_path, checkout, directory, exit_on_identity, identity, junction, linked, metadata_handle,
     open_entry, read, safe, sha256, win32,
 };
 use clap::Parser;
@@ -17,13 +17,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use windows_sys::Win32::{
-    Foundation::GENERIC_READ,
-    Storage::FileSystem::*,
-    System::{
-        IO::{DeviceIoControl, OVERLAPPED},
-        Ioctl::FSCTL_GET_REPARSE_POINT,
-        SystemServices::IO_REPARSE_TAG_MOUNT_POINT,
-    },
+    Foundation::GENERIC_READ, Storage::FileSystem::*, System::IO::OVERLAPPED,
 };
 
 #[derive(Parser)]
@@ -54,45 +48,6 @@ struct Entry {
     modified: u64,
     created: u64,
     junction: Option<(String, String)>,
-}
-
-fn junction(file: &File) -> Result<(String, String)> {
-    let mut data = vec![0u8; 16 * 1024];
-    let mut size = 0;
-    win32(unsafe {
-        DeviceIoControl(
-            file.as_raw_handle(),
-            FSCTL_GET_REPARSE_POINT,
-            std::ptr::null(),
-            0,
-            data.as_mut_ptr().cast(),
-            data.len() as u32,
-            &mut size,
-            std::ptr::null_mut(),
-        )
-    })?;
-    data.truncate(size as usize);
-    ensure!(data.len() >= 16, "truncated reparse data");
-    let tag = u32::from_le_bytes(data[..4].try_into()?);
-    ensure!(tag == IO_REPARSE_TAG_MOUNT_POINT, "not a junction");
-    let word = |n: usize| u16::from_le_bytes([data[n], data[n + 1]]) as usize;
-    let start = 16 + word(8);
-    let end = start + word(10);
-    let aligned = start % 2 == 0 && end % 2 == 0;
-    let bounds = word(4) + 8 == data.len() && end <= data.len();
-    ensure!(aligned && bounds, "invalid junction");
-    let units = data[start..end]
-        .chunks_exact(2)
-        .map(|s| u16::from_le_bytes([s[0], s[1]]))
-        .collect::<Vec<_>>();
-    let target = String::from_utf16(&units)?;
-    let local = target
-        .strip_prefix(r"\??\")
-        .context("non-local reparse point")?;
-    let bytes = local.as_bytes();
-    let drive = bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1..3] == *b":\\";
-    ensure!(drive, "volume mount or non-local target");
-    Ok((local.to_string(), sha256(&data)))
 }
 
 impl Entry {
