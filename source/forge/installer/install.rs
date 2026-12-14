@@ -37,7 +37,7 @@ struct Args {
     project: Option<PathBuf>,
     #[arg(long)]
     user: bool,
-    /// Explicitly replace differing personal preferences. Never set during batch updates.
+    /// Replace the user's AGENTS.md with the bundled preferences when they differ.
     #[arg(long, requires = "user")]
     replace_preferences: bool,
     #[command(flatten)]

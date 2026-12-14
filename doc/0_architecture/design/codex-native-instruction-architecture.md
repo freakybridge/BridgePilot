@@ -2,7 +2,7 @@
 
 | 内容 | 维护源 | 生效位置 |
 |---|---|---|
-| 用户偏好 | [user-agents.md](../../../source/forge/installer/user-agents.md) | 个人安装先备份再整体写入用户 AGENTS |
+| 用户偏好 | [user-agents.md](../../../source/forge/installer/user-agents.md) | BP 升级将用户级 AGENTS.md 与模板对齐，不留副本。详见[个人环境](../../../INSTALL.md#bf-个人环境) |
 | 公共规则 | [模板 AGENTS](../../../source/forge/templates/AGENTS.md) | 根 AGENTS 公共区 |
 | 项目约束 | 业务项目维护的项目区、嵌套 AGENTS、Skill 与 Hook | 保留原位置和归属 |
 | 公共工作流 | [skills](../../../source/forge/templates/skills/) | `.codex/skills/`，12 个用户入口 |

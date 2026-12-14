@@ -5,6 +5,8 @@ validation_status: awaiting_validation
 
 # BridgePilot 升级改造 V2 · Codex 原生项目发现与选择
 
+> 自 BP 11.0.0 起，用户级偏好按[个人环境](../../../INSTALL.md#bf-个人环境)统一覆盖。下文关于沿用 V1 偏好保护的说明仅适用于当时的版本。
+
 2026-12-14 · [TODO-060](../../0_architecture/TODO-INDEX.md) · 原需求 · 本地开发与隔离验证完成，真实环境待验证
 
 **彻底取消个人仓库清单。** 执行 `$bridgepilot-update` 时，BP 从 Codex 原生项目列表发现本机候选，逐个核实 Git 身份和 BridgeForge 接入证据，默认升级全部符合条件的下游。指定目标时只处理指定范围。无须用户登记仓库、维护地址文件或在换机时恢复名单。

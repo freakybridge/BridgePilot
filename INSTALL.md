@@ -97,10 +97,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Target not current' }
 
 ## BF 个人环境
 
-BP 升级每批执行一次本节，包括指定项目时。单独维护个人环境也可直接执行。目标为当前 `CODEX_HOME`，未设置时为 `%USERPROFILE%\.codex`。在此补装或更新 `bridgeforge/bin/sync_memory.exe` 和摘要。偏好源为 `source/forge/installer/user-agents.md`，缺失时安装。已有的 `AGENTS.md` 差异默认保留并列入 `kept`，不妨碍安装工具。仅在明确要求替换个人偏好时在下方三步都加 `--replace-preferences`，先核对差异，旧内容不会留下副本。批量升级不传此选项。
+BP 升级每批维护一次当前用户的个人环境，包括指定单个项目时。目标为 `CODEX_HOME`，未设置时为 `%USERPROFILE%\.codex`。除补装或更新 `bridgeforge/bin/sync_memory.exe` 和摘要外，BP 还用 [个人偏好模板](source/forge/installer/user-agents.md) 统一用户级 `AGENTS.md`。缺失时创建，内容一致时不重写。**空文件和自定义内容都会被整份覆盖，不留副本。** 如需长期统一调整风格，请修改模板。
+
+以下为 BP 使用的命令。只读预览止于第一步。单独使用 BF 且希望保留已有偏好时，在三步中都省略 `--replace-preferences`。只升级项目骨架时使用 `--project`。
 
 ```powershell
-$userPlan = & .\.build\bridgeforge\cargo\release\install.exe --user --dry-run | ConvertFrom-Json
+$userPlan = & .\.build\bridgeforge\cargo\release\install.exe --user --replace-preferences --dry-run | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $userPlan.gaps.Count) { throw 'Review profile gaps first' }
 $userPlan.changes
 ```
@@ -108,9 +110,9 @@ $userPlan.changes
 核对目标、删除清单及[用户级恢复限制](#恢复与换机)后继续。
 
 ```powershell
-& .\.build\bridgeforge\cargo\release\install.exe --user --apply $userPlan.fingerprint
+& .\.build\bridgeforge\cargo\release\install.exe --user --replace-preferences --apply $userPlan.fingerprint
 if ($LASTEXITCODE -ne 0) { throw 'User install failed' }
-& .\.build\bridgeforge\cargo\release\install.exe --user --check
+& .\.build\bridgeforge\cargo\release\install.exe --user --replace-preferences --check
 ```
 
 按[历史资产处理](#历史资产处理)核对删除清单。核对程序与同批成品及 `tools.sha256` 后，只读运行 `sync_memory.exe status | Out-String`，检查退出码。保护个人配置、业务 Hook、两代原生 Memory 和有效设备授权。旧授权不自动沿用。首次启用、注册定时任务、更换仓库、改变共享范围均需另行授权。

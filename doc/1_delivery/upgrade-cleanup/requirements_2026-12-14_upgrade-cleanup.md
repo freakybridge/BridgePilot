@@ -5,6 +5,8 @@ validation_status: awaiting_validation
 
 # BridgePilot 升级改造 V1 · 用户级环境维护与历史资产清理
 
+> 下文保留 V1 的原始需求与验证记录。自 BP 11.0.0 起，批量升级改为覆盖用户级 `AGENTS.md`。现行命令与验证方式见[个人环境](../../../INSTALL.md#bf-个人环境)。
+
 2026-12-14 · [TODO-059](../../0_architecture/TODO-INDEX.md) · 原需求 · 本地开发及隔离验证完成，真实环境待验证
 
 执行一次 `$bridgepilot-update`，依次更新 BP 自身、安装或升级本机 BF 用户级环境、升级选定的下游项目。每个阶段都检查历史资产。即使版本已是最新，也要补齐缺失的受管工具、检查旧调用，并列明已退役、保留和待决定的资产。

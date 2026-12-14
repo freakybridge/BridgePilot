@@ -1,6 +1,6 @@
 ---
 name: bridgepilot-update
-description: 先更新本机 BP，再通过 Codex 原生项目列表识别已接入 BF 的下游。支持指定项目、用户级维护和只读预览，不启用共享、不提交或发布。
+description: 更新本机 BP，按统一模板覆盖用户级 AGENTS.md，并升级 Codex 原生项目列表中已接入 BF 的下游。支持指定项目和只读预览，不启用共享、不提交或发布。
 user_invocable: true
 argument: 可选 --dry-run，可重复 --project <项目名、绝对路径或完整仓库地址>
 ---
@@ -25,8 +25,10 @@ argument: 可选 --dry-run，可重复 --project <项目名、绝对路径或完
 
 新旧入口都必须先完成上述原生发现。指定单仓、版本一致或下游安装完整时也要执行本节，不放进逐仓循环。
 
-7. 核对真实 `CODEX_HOME` 和当前用户，执行 `install.exe --user --dry-run`。核对删除清单、作用范围和预览指纹。工具缺失自动补齐，已识别的旧版更新。报告个人偏好差异，不传 `--replace-preferences`，不编辑个人配置。
-8. 正常升级有变更或本次选择时执行 `install.exe --user --apply <fingerprint>`，随后执行 `install.exe --user --check`。核对同批构建来源、`bridgeforge/bin/sync_memory.exe` 实际 SHA-256 和 `tools.sha256`。仅对验证通过的已安装程序运行 `status`（Windows 使用管道等待退出），只报告是否启用。不得调用 enable、run、schedule，不迁移旧授权、上传、改远端或改计划任务。
+每批用 `source/forge/installer/user-agents.md` 统一当前用户的 `<CODEX_HOME>/AGENTS.md`。缺失时创建，内容不同时直接整份覆盖，包括空文件和个人修改，不另行确认或备份。内容一致时不重写。其他个人配置保持不变。
+
+7. 核实当前用户和用户根，执行 `install.exe --user --replace-preferences --dry-run`，核对偏好、工具、退役清单和指纹。只读模式只报告计划。正常升级有变更或本次选择时执行 `install.exe --user --replace-preferences --apply <fingerprint>`，随后即使无变更也执行 `install.exe --user --replace-preferences --check`。
+8. 核对同批构建来源、`bridgeforge/bin/sync_memory.exe` 实际 SHA-256 和 `tools.sha256`。仅对验证通过的已安装程序运行 `status`（Windows 使用管道等待退出），只报告是否启用。不得调用 enable、run、schedule，不迁移旧授权、上传、改远端或改计划任务。
 9. 在新根运行 `bridgepilot-maintenance.exe source --dry-run`。仅在正常升级且新根的 BP 与 BF 均已验证可用、明确预览到旧检出后才执行 `source --apply <fingerprint>`，再以 `source --dry-run` 确认零遗留。只退役旧检出，不复制或合并。异常或失败保留现场、报告具体原因和未完成项，继续不依赖该缺口的项目。不要手工强删。
 
 ## 历史资产处理
@@ -42,4 +44,4 @@ BP 自身、BF 用户级和每个 BF 项目分别调用各自的 CLI。升级默
 10. 每个项目执行前按第 6 步复查，核实此仓项目指令和可写范围。仅处理两次都为 `matched`、仓库及路径相同的项目。检查固定源码提交、目标 Git 根、推送端点及并发修改，读取该项目的 AGENTS、INSTALL 和本机现状。
 11. 从 BP 源码根运行 `.build/bridgeforge/cargo/release/install.exe --project <目标根> --dry-run`，按上节处理返回结果。禁止对工厂运行下游升级。保护项目专区、私有 Skill、业务 Hook、业务改动、文档和原生 Memory。
 12. 正常升级无缺口时，复查身份、来源和范围，以同一入口执行 `--apply <fingerprint>`。随后使用 `--check` 核对受管文件，报告 CLI 返回的备份和未完成项。不修改发布规则，不手工覆盖。
-13. 单项失败保留现场，继续独立项目。分别汇报 BP、BF 用户级和逐仓的版本、安装变更、工具路径、校验、偏好差异、同步状态、自动与人工退役、保留及原因、未决、受阻、项目备份和回滚结果。旧入口仍写回或有未核实项时不能报告全部成功。升级不触发发布。
+13. 单项失败保留现场，继续独立项目。分别汇报 BP、BF 用户级和逐仓的版本、安装变更、工具路径、校验、偏好更新结果、同步状态、自动与人工退役、保留及原因、未决、受阻、项目备份和回滚结果。旧入口仍写回或有未核实项时不能报告全部成功。升级不触发发布。
