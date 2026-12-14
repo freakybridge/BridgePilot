@@ -62,3 +62,4 @@
 | TODO-056 | 2026-12-13 | 普通 git-sync 沿用全仓授权，免重复确认 | 进行中 | 原需求 | [需求：普通同步授权](../1_delivery/runtime-keep/requirements_2026-12-13_sync-cleanup.md) |
 | TODO-057 | 2026-12-13 | cleanup 首层 keep- 保留与配置、下载目录迁移 | 进行中 | 原需求 | [需求：运行目录保留规则](../1_delivery/runtime-keep/requirements_2026-12-13_sync-cleanup.md) |
 | TODO-058 | 2026-12-13 | BP 与 BF 保留现有功能，生产代码硬上限 3,000 行。精简重复逻辑后本地验证 2,999 行，待试用 | 进行中 | 原需求 | [需求：BP 与 BF 整体重构](../1_delivery/bp-bf-refactor/requirements_2026-12-13_architecture.md) |
+| TODO-059 | 2026-12-14 | BP 升级时检查用户级与下游历史骨架资产，按三种方式处理，待判断项每次升级重新询问 | 待执行 | 原需求 | [需求：BridgePilot 升级改造 V1 · 历史资产清理](../1_delivery/upgrade-cleanup/requirements_2026-12-14_upgrade-cleanup.md) |

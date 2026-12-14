@@ -39,6 +39,15 @@ struct Args {
     project: Option<PathBuf>,
     #[arg(long)]
     user: bool,
+    /// Explicitly replace differing personal preferences. Never set during batch updates.
+    #[arg(long, requires = "user")]
+    replace_preferences: bool,
+    /// External callers, running workers, tasks and local scripts were checked for this target.
+    #[arg(long)]
+    references_reviewed: bool,
+    /// Exact review path from this preview. Repeat for each approved file.
+    #[arg(long)]
+    retire: Vec<String>,
     /// Include the two previously approved keep- directory renames in the same transaction.
     #[arg(long, conflicts_with = "user")]
     migrate_runtime: bool,
@@ -65,6 +74,9 @@ enum Mode {
     User,
     Tool,
     UserTool,
+    ProfileLegacy,
+    ProjectLegacy,
+    FactoryLegacy,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +88,17 @@ struct Asset {
     sha256: Option<String>,
     #[serde(default)]
     history: Vec<String>,
+    pair: Option<String>,
+    #[serde(default)]
+    tree: bool,
+}
+
+#[derive(Default)]
+struct References {
+    active: bool,
+    refs: String,
+    disabled: BTreeSet<PathBuf>,
+    records: Value,
 }
 
 struct Install {
@@ -142,6 +165,9 @@ impl Install {
             serde_json::from_slice(previous.as_deref().unwrap_or(b"{}"))?;
         for (id, asset) in &self.assets {
             use Mode::*;
+            if matches!(asset.mode, ProfileLegacy | ProjectLegacy | FactoryLegacy) {
+                continue;
+            }
             if args.user != matches!(asset.mode, User | UserTool) {
                 continue;
             }
@@ -209,6 +235,11 @@ impl Install {
                 continue;
             }
             let prior = old.map(sha256);
+            if asset.mode == User && old.is_some() && !args.replace_preferences {
+                plan.record(id, &target, &prior, &prior)?;
+                plan.kept.insert(target, "custom preferences".into());
+                continue;
+            }
             plan.record(id, &target, &prior, &next)?;
             let owned = match (old, prior.as_ref(), &asset.mode) {
                 (_, Some(hash), Tool | UserTool) => known.get(id) == Some(hash),
@@ -223,7 +254,11 @@ impl Install {
                 }
                 _ => true,
             };
-            if !owned {
+            if !owned && asset.mode == Retire {
+                if !self.decision(&mut plan, &target, "modified retired asset") {
+                    continue;
+                }
+            } else if !owned {
                 plan.gaps.push(target);
             }
             plan.changes.push(Change::new(dest, before, after));
@@ -240,6 +275,7 @@ impl Install {
         if previous.as_ref() != Some(&data) {
             plan.changes.push(Change::new(path, previous, Some(data)));
         }
+        self.legacy(&mut plan)?;
         if !args.user && !args.factory {
             self.check_project(&mut plan)?;
         }
@@ -264,10 +300,344 @@ impl Install {
         Ok(plan)
     }
 
+    fn decision(&self, plan: &mut Plan, name: &str, reason: &str) -> bool {
+        if self.args.references_reviewed && self.args.retire.iter().any(|s| s == name) {
+            plan.approved.insert(name.into());
+            return true;
+        }
+        plan.review.insert(name.into(), reason.into());
+        false
+    }
+
+    fn inventory(&self, path: &Path, tree: bool) -> Result<BTreeMap<String, (Vec<u8>, String)>> {
+        ensure!(tree == path.is_dir(), "unexpected type");
+        let mut files = BTreeMap::new();
+        let mut total = 0;
+        for item in walkdir::WalkDir::new(path).follow_root_links(false) {
+            let entry = item?;
+            let p = entry.path();
+            ensure!(!linked(&fs::symlink_metadata(p)?), "linked child");
+            if entry.file_type().is_dir() {
+                continue;
+            }
+            let name = p
+                .strip_prefix(&self.root)?
+                .to_str()
+                .context("invalid name")?
+                .replace('\\', "/");
+            let file = bridge_utility::single_file(p)?;
+            let bytes = bridge_utility::read_file(p, file, LIMIT)?;
+            total += bytes.len();
+            ensure!(total <= 128 << 20, "oversize historical tree");
+            let hash = sha256(&bytes);
+            files.insert(name, (bytes, hash));
+        }
+        Ok(files)
+    }
+
+    fn references(&self, plan: &mut Plan) -> Result<References> {
+        let user = self.args.user;
+        let root = &self.root;
+        let mut usage = References::default();
+        let configs = if user {
+            [
+                "hooks.json",
+                "settings.json",
+                "config.toml",
+                "bridgeforge-codex-managed.json",
+            ]
+        } else {
+            [
+                ".codex/hooks.json",
+                ".codex/config.toml",
+                ".git/hooks/pre-commit",
+                ".git/hooks/post-commit",
+            ]
+        };
+        for name in configs {
+            // A worktree's .git file is not a directory. External Git hooks are part of caller review.
+            if name.starts_with(".git/") && !root.join(".git").is_dir() {
+                continue;
+            }
+            let path = root.join(name);
+            let data = match read(&path, LIMIT) {
+                Ok(Some(data)) => data,
+                Ok(None) => continue,
+                Err(e) => {
+                    usage.active = true;
+                    plan.review.insert(name.into(), format!("blocked: {e}"));
+                    continue;
+                }
+            };
+            if name.ends_with("managed.json") {
+                usage.records = serde_json::from_slice(&data).unwrap_or(Value::Null);
+                continue;
+            }
+            let effective = plan
+                .changes
+                .iter()
+                .find(|c| c.path == path)
+                .and_then(|c| c.after.as_deref())
+                .unwrap_or(&data);
+            let Ok(text) = std::str::from_utf8(effective) else {
+                usage.active = true;
+                plan.report(name, "blocked: binary reference source");
+                continue;
+            };
+            usage.refs.push_str(
+                &text
+                    .to_ascii_lowercase()
+                    .replace("\\\\", "/")
+                    .replace('\\', "/"),
+            );
+            if name == "config.toml" {
+                let Ok(doc) = text.parse::<DocumentMut>() else {
+                    usage.active = true;
+                    plan.report(name, "blocked: invalid user config");
+                    continue;
+                };
+                if let Some(entries) = doc
+                    .get("skills")
+                    .and_then(|x| x.get("config"))
+                    .and_then(Item::as_array_of_tables)
+                {
+                    for entry in entries {
+                        if entry.get("enabled").and_then(Item::as_bool) == Some(false)
+                            && let Some(file) = entry.get("path").and_then(Item::as_str)
+                        {
+                            usage.disabled.insert(PathBuf::from(file));
+                        }
+                    }
+                }
+                if text.to_lowercase().contains("bridgeforgecodex") {
+                    plan.report(
+                        "config.toml#BridgeForgeCodex",
+                        "protected: inspect historical trust entries",
+                    );
+                }
+            }
+        }
+        usage.active |= [
+            "bridgeforge.exe",
+            "bridgeforge-factory.exe",
+            "bridgeforge-codex/scripts/",
+            "bridgeforge-hook",
+            "bridgeforge-memory-hook",
+            "memory-sync hook",
+            ".runtime/bridgeforge-codex",
+        ]
+        .iter()
+        .any(|s| usage.refs.contains(s));
+        if usage.active {
+            plan.report("references", "blocked: old entry point still configured");
+        }
+        if user {
+            for dir in ["", "backups", "automations"] {
+                let base = root.join(dir);
+                bridge_utility::check_path(&base)?;
+                if !base.is_dir() {
+                    continue;
+                }
+                for e in fs::read_dir(base)? {
+                    let e = e?;
+                    let path = e.path();
+                    let name = path.file_name().unwrap().to_string_lossy();
+                    if (dir.is_empty() && name.starts_with(".AGENTS.bridgeforge-backup-"))
+                        || (dir == "backups"
+                            && name.starts_with("bridgeforge-codex-skills-junction-"))
+                    {
+                        plan.review.insert(
+                            path.strip_prefix(root)?.display().to_string(),
+                            "protected: inspect backup or junction separately".into(),
+                        );
+                    } else if dir == "automations" && e.file_type()?.is_dir() {
+                        let file = path.join("automation.toml");
+                        let bytes = match read(&file, LIMIT) {
+                            Ok(Some(data)) => data,
+                            Ok(None) => continue,
+                            Err(_) => {
+                                usage.active = true;
+                                plan.report("automations", "blocked: unreadable automation");
+                                continue;
+                            }
+                        };
+                        let text = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
+                        if text.contains("bridgeforge-codex") || text.contains("bridgeforge.exe") {
+                            usage.active |= !text
+                                .lines()
+                                .any(|line| line.trim() == "status = \"paused\"");
+                            let key = file.strip_prefix(root)?.display().to_string();
+                            plan.report(&key, "protected: legacy automation reference");
+                        }
+                    }
+                }
+            }
+        }
+        Ok(usage)
+    }
+
+    fn legacy(&self, plan: &mut Plan) -> Result<()> {
+        let root = &self.root;
+        let mode = if self.args.user {
+            Mode::ProfileLegacy
+        } else if self.args.factory {
+            Mode::FactoryLegacy
+        } else {
+            Mode::ProjectLegacy
+        };
+        let usage = self.references(plan)?;
+        let mut candidates = BTreeSet::new();
+        for (id, asset) in self.assets.iter().filter(|(_, a)| a.mode == mode) {
+            let target = &asset.target;
+            let skill = target.strip_prefix("skills/");
+            let is_disabled = usage.disabled.contains(&root.join(target).join("SKILL.md"));
+            if is_disabled {
+                plan.review.insert(
+                    format!("config.toml#{target}"),
+                    "protected: obsolete disabled skill entry".into(),
+                );
+            }
+            let path = root.join(target);
+            let result = bridge_utility::check_path(&path).and_then(|_| Ok(path.try_exists()?));
+            if matches!(result, Ok(false)) {
+                continue;
+            }
+            let files = match result.and_then(|_| self.inventory(&path, asset.tree)) {
+                Ok(files) => files,
+                Err(err) => {
+                    plan.review
+                        .insert(target.clone(), format!("blocked: {err}"));
+                    continue;
+                }
+            };
+            for (name, (_, hash)) in &files {
+                plan.record(id, name, &Some(hash.clone()), &None)?;
+            }
+            let digest = if asset.tree {
+                let mut tree = String::new();
+                for (name, (_, hash)) in &files {
+                    tree.push_str(&format!("{}\n{hash}\n", &name[target.len() + 1..]));
+                }
+                sha256(tree.as_bytes())
+            } else {
+                files.get(target).context("missing legacy file")?.1.clone()
+            };
+            let mut trusted = asset.history.contains(&digest);
+            if let Some(pair) = &asset.pair {
+                let peer = self.assets.get(pair).context("missing paired asset")?;
+                let mate = root.join(&peer.target);
+                let data = match read(&mate, LIMIT) {
+                    Ok(None) => None,
+                    Ok(Some(bytes)) if bridge_utility::single_file(&mate).is_ok() => Some(bytes),
+                    _ => {
+                        plan.report(target, "blocked: unsafe paired file");
+                        continue;
+                    }
+                };
+                trusted &= data
+                    .as_ref()
+                    .is_some_and(|d| peer.history.contains(&sha256(d)));
+                if !trusted && data.is_some() {
+                    ensure!(
+                        self.args.retire.contains(&peer.target)
+                            == self.args.retire.contains(target),
+                        "select both {} and {}",
+                        target,
+                        peer.target
+                    );
+                }
+            }
+            if let Some(skill) = skill {
+                let source = &usage.records["records"][skill];
+                trusted &= source["content_hash"] == format!("sha256:{digest}") && is_disabled;
+            }
+            if usage.active
+                || (target.ends_with(".py")
+                    && usage.refs.contains(target.rsplit('/').next().unwrap()))
+            {
+                plan.report(target, "blocked: check live references or links");
+                continue;
+            }
+            for (name, (bytes, _)) in files {
+                let reason = if trusted {
+                    "verify external references"
+                } else {
+                    "verify origin and local edits"
+                };
+                if (!self.args.references_reviewed || !trusted)
+                    && !self.decision(plan, &name, reason)
+                {
+                    continue;
+                }
+                let file = safe(root, name)?;
+                candidates.extend(
+                    file.ancestors()
+                        .skip(1)
+                        .take_while(|p| p.starts_with(&path))
+                        .map(Path::to_owned),
+                );
+                plan.changes.push(Change::new(file, Some(bytes), None));
+            }
+        }
+        if self.args.references_reviewed && !usage.active {
+            let parents: &[&str] = match mode {
+                Mode::ProfileLegacy => &[
+                    ".bridgeforge-codex/native-memory-sync",
+                    ".bridgeforge-codex",
+                    ".cache/bridgeforge",
+                    "skills/bridgeforge-update",
+                ],
+                Mode::ProjectLegacy => &[
+                    ".runtime/bridgeforge-codex/high-cost-reminder",
+                    ".runtime/bridgeforge-codex",
+                ],
+                _ => &[],
+            };
+            for name in parents {
+                let path = root.join(name);
+                if let Err(error) = bridge_utility::check_path(&path) {
+                    plan.review
+                        .insert((*name).to_owned(), format!("blocked: {error}"));
+                    continue;
+                }
+                if path.is_dir() {
+                    candidates.insert(path);
+                }
+            }
+            for p in candidates.into_iter().rev() {
+                let mut empty = true;
+                for child in fs::read_dir(&p)? {
+                    let path = child?.path();
+                    if !plan.empty.contains_key(&path)
+                        && !plan
+                            .changes
+                            .iter()
+                            .any(|c| c.path == path && c.after.is_none())
+                    {
+                        empty = false;
+                        let key = path
+                            .strip_prefix(root)?
+                            .to_string_lossy()
+                            .replace('\\', "/");
+                        if !plan.review.contains_key(&key)
+                            && !plan.inputs.contains_key(&key.to_lowercase())
+                        {
+                            plan.kept.insert(key, "unclaimed entry".into());
+                        }
+                    }
+                }
+                if empty {
+                    plan.empty.insert(p.clone(), dir_id(&p)?);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn check_project(&self, plan: &mut Plan) -> Result<()> {
         let codex = safe(&self.root, ".codex")?;
         let stamp = ".bridgeforge_codex_version";
-        if safe(&self.root, stamp)?.try_exists()? {
+        if safe(&self.root, stamp)?.try_exists()? && !plan.approved.contains(stamp) {
             plan.gaps.push(stamp.into());
         }
         if !codex.try_exists()? {
@@ -280,7 +650,13 @@ impl Install {
             let json = path
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("json"));
-            if json && path != codex.join("hooks.json") {
+            if json
+                && path != codex.join("hooks.json")
+                && !plan
+                    .changes
+                    .iter()
+                    .any(|c| c.path == path && c.after.is_none())
+            {
                 plan.gaps
                     .push(path.strip_prefix(&self.root)?.display().to_string());
             }
@@ -484,11 +860,19 @@ struct Plan {
     changes: Vec<Change>,
     gaps: Vec<String>,
     inputs: BTreeMap<String, Value>,
+    kept: BTreeMap<String, String>,
+    review: BTreeMap<String, String>,
+    approved: BTreeSet<String>,
+    empty: BTreeMap<PathBuf, (u32, u32, u32, u64)>,
 }
 
 impl Plan {
+    fn report(&mut self, key: &str, reason: &str) {
+        self.review.insert(key.into(), reason.into());
+    }
+
     fn current(&self) -> bool {
-        self.changes.is_empty() && self.moves.is_empty()
+        self.changes.is_empty() && self.moves.is_empty() && self.empty.is_empty()
     }
 
     fn record(
@@ -514,6 +898,8 @@ impl Plan {
             &setup.root,
             setup.args.factory,
             setup.args.user,
+            setup.args.references_reviewed,
+            setup.args.replace_preferences,
         );
         let details = serde_json::to_vec(&(scope, self))?;
         Ok(fingerprint([identity.as_bytes(), &details]))
@@ -542,23 +928,51 @@ impl Plan {
         let _lock = lock(&location.join("install.lock"))?;
         let unchanged = || -> Result<bool> { Ok(setup.plan()?.digest(setup)? == hash) };
         ensure!(unchanged()?, "plan changed before backup");
-        let record =
-            json!({"fingerprint":hash,"changes":items,"files":self.inputs,"moves":self.moves});
+        let mut files = BTreeMap::new();
+        for c in &self.changes {
+            let rel = c.path.strip_prefix(root)?.to_string_lossy();
+            let key = rel.replace('\\', "/").to_lowercase();
+            files.insert(
+                key.clone(),
+                self.inputs.get(&key).context("missing change record")?,
+            );
+        }
+        let record = json!({"fingerprint":hash,"changes":items,"files":files,"moves":self.moves,"empty":self.empty});
         let backup = self.backup(root, &location, &record)?;
         ensure!(unchanged()?, "plan changed during backup");
         let mut moved = Vec::new();
+        let mut pruned = Vec::new();
         let applied = apply(&self.changes, || {
             for entry in &self.moves {
                 entry.rename(false)?;
                 moved.push(entry);
                 ensure!(dir_id(&entry.to)? == entry.id, "moved directory changed");
             }
+            for (path, id) in self.empty.iter().rev() {
+                ensure!(
+                    dir_id(path)? == *id,
+                    "directory changed: {}",
+                    path.display()
+                );
+                fs::remove_dir(path).with_context(|| path.display().to_string())?;
+                pruned.push(path);
+            }
             let check = setup.plan()?;
-            let current = check.gaps.is_empty() && check.current();
-            ensure!(current, "installed files do not match the source");
+            for change in &self.changes {
+                change.verify(&change.after)?;
+            }
+            ensure!(
+                check.gaps.is_empty() && check.current(),
+                "installed files do not match the source"
+            );
             Ok(())
         });
         if let Err(err) = applied {
+            for path in pruned.into_iter().rev() {
+                if let Err(error) = bridge_utility::directory(path, true) {
+                    eprintln!("Unrestored {}: {error}", path.display());
+                }
+            }
             for entry in moved.into_iter().rev() {
                 if let Err(error) = entry.rename(true) {
                     eprintln!("Unrestored {}: {error}", entry.to.display());
@@ -566,7 +980,6 @@ impl Plan {
             }
             return Err(err).with_context(|| format!("backup: {}", backup.display()));
         }
-        // Prune only empty parents of retired files inside .codex.
         let codex = root.join(".codex");
         for c in self.changes.iter().filter(|c| c.after.is_none()) {
             for p in c.path.ancestors().skip(1) {
@@ -593,6 +1006,10 @@ fn main() -> Result<()> {
     let hash = plan.digest(&setup)?;
     let root = &setup.root;
     let args = &setup.args;
+    ensure!(
+        args.retire.iter().all(|p| plan.approved.contains(p)),
+        "unknown, unsafe or obsolete retirement choice"
+    );
     let mut items = Vec::new();
     for change in &plan.changes {
         let path = change.path.strip_prefix(root)?;
@@ -611,6 +1028,8 @@ fn main() -> Result<()> {
         None => ("planned", None),
     };
     let output = json!({"root":root,"status":status,"fingerprint":hash,"changes":items,
+        "evidence":sha256(&serde_json::to_vec(&plan.inputs)?),
+        "review":plan.review,"approved":plan.approved,"kept":plan.kept,"empty":plan.empty.keys().collect::<Vec<_>>(),
         "moves":plan.moves,"gaps":plan.gaps,"backup":backup});
     println!("{output}");
     ensure!(plan.gaps.is_empty(), "unrecognized files preserved");

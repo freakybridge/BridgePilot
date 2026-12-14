@@ -1,4 +1,4 @@
-//! BP 只负责匹配仓库和安装两个私有 Skill。各项目自行执行升级或发布流程。
+//! BP owns selection and the two personal skills. BF owns its separate profile and project plans.
 use anyhow::{Context, Result, ensure};
 use bridge_utility::{
     Change, apply, checked, checkout, codex_home, directory, git, git_label, lock, output_line,
@@ -45,8 +45,12 @@ struct Targets {
 enum Action {
     Targets(Targets),
     Install {
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["dry_run", "apply"])]
         check: bool,
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+        #[arg(long)]
+        apply: Option<String>,
     },
 }
 
@@ -54,7 +58,11 @@ fn main() -> Result<()> {
     let root = directory(&env::current_dir()?, false)?;
     let result = match Action::parse() {
         Action::Targets(args) => targets(&root, args)?,
-        Action::Install { check } => install(&root, check)?,
+        Action::Install {
+            check,
+            dry_run,
+            apply,
+        } => install(&root, check, dry_run, apply)?,
     };
     println!("{result}");
     Ok(())
@@ -234,14 +242,61 @@ fn skill_changes(root: &Path, home: &Path, check: bool) -> Result<Vec<Change>> {
     Ok(changes)
 }
 
-fn install(root: &Path, check: bool) -> Result<Value> {
+fn install(root: &Path, check: bool, preview: bool, expected: Option<String>) -> Result<Value> {
     let home = codex_home()?;
-    let changes = skill_changes(root, &home, check)?;
-    if !changes.is_empty() {
+    let mut changes = skill_changes(root, &home, check)?;
+    let legacy = safe(&home, "skills/.bridgepilot.lock")?;
+    let mut review = Vec::new();
+    if let Some(data) = read(&legacy, LIMIT)? {
+        if data.is_empty() && !check {
+            changes.push(Change::new(legacy, Some(data), None));
+        } else {
+            review.push(if data.is_empty() {
+                "pending: skills/.bridgepilot.lock"
+            } else {
+                "protected: modified skills/.bridgepilot.lock"
+            });
+        }
+    }
+    let files: Vec<_> = changes.iter().map(|c| json!({
+        "path":c.path,"before":c.before.as_deref().map(sha256),"after":c.after.as_deref().map(sha256)
+    })).collect();
+    let fingerprint = sha256(&serde_json::to_vec(&(
+        &home,
+        &files,
+        &review,
+        SKILLS.map(|(_, s)| sha256(s)),
+    ))?);
+    ensure!(expected.is_none_or(|s| s == fingerprint), "BP plan changed");
+    let mut status = "current";
+    let mut backup = None;
+    if !changes.is_empty() && !check && !preview {
         let _lock = lock(&safe(&home, "bridgepilot/install.lock")?)?;
-        apply(&changes, || skill_changes(root, &home, true).map(drop))?;
+        let dir = safe(&home, format!("bridgepilot/backup-{fingerprint}"))?;
+        for c in &changes {
+            c.verify(&c.before)?;
+            if let Some(data) = &c.before {
+                bridge_utility::single_file(&c.path)?;
+                bridge_utility::backup(&safe(&dir, c.path.strip_prefix(&home)?)?, data)?;
+                backup = Some(dir.clone());
+            }
+        }
+        if backup.is_some() {
+            bridge_utility::backup(&dir.join("restore.json"), &serde_json::to_vec(&files)?)?;
+        }
+        apply(&changes, || {
+            for c in &changes {
+                c.verify(&c.after)?;
+            }
+            skill_changes(root, &home, true).map(drop)
+        })
+        .with_context(|| format!("BP recovery path: {}", dir.display()))?;
+        status = "applied";
+    } else if !changes.is_empty() {
+        status = "planned";
     }
     Ok(
-        json!({"status":"current","skills":SKILLS.map(|(n,_)|n),"changed":changes.len(),"skills_root":home.join("skills")}),
+        json!({"status":status,"skills":SKILLS.map(|(n,_)|n),"changed":changes.len(),"skills_root":home.join("skills"),
+            "changes":files,"fingerprint":fingerprint,"review":review,"backup":backup}),
     )
 }

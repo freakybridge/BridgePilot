@@ -210,8 +210,36 @@ impl Change {
                 })
                 .map_err(|e| anyhow::anyhow!("{}: {e}", self.path.display()))?;
         } else {
-            self.verify(from)?;
-            fs::remove_file(&self.path)?;
+            // Verify and retire the same file. An open consumer must not lose its current lock.
+            check_path(&self.path)?;
+            let mut handle = open_entry(
+                &self.path,
+                windows_sys::Win32::Foundation::GENERIC_READ | DELETE,
+                0,
+            )
+            .with_context(|| format!("busy or changed: {}", self.path.display()))?;
+            let data = from.as_deref().context("missing prior content")?;
+            let meta = handle.metadata()?;
+            ensure!(
+                !linked(&meta)
+                    && meta.is_file()
+                    && file_info(&handle)?.nNumberOfLinks == 1
+                    && read_limited(&mut handle, data.len() as u64)? == data,
+                "retirement input changed: {}",
+                self.path.display()
+            );
+            let info = FILE_DISPOSITION_INFO_EX {
+                Flags: FILE_DISPOSITION_FLAG_DELETE
+                    | FILE_DISPOSITION_FLAG_FORCE_IMAGE_SECTION_CHECK,
+            };
+            win32(unsafe {
+                SetFileInformationByHandle(
+                    handle.as_raw_handle(),
+                    FileDispositionInfoEx,
+                    (&info as *const FILE_DISPOSITION_INFO_EX).cast(),
+                    size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+                )
+            })?;
         }
         Ok(())
     }

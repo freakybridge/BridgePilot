@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-utility"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "atomicwrites",
@@ -107,7 +107,7 @@ dependencies = [
 
 [[package]]
 name = "bridgeforge"
-version = "25.0.0"
+version = "26.0.0"
 dependencies = [
  "anyhow",
  "atomicwrites",
@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "bridgepilot-maintenance"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bridge-utility",

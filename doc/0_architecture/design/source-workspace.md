@@ -5,8 +5,8 @@
 | 源文件 | 程序或库 | 职责 |
 |---|---|---|
 | [source/utility.rs](../../../source/utility.rs) | `bridge-utility` | 路径及链接核对、SHA-256、构建身份、锁、原子替换与回滚、子进程树和超时 |
-| [pilot/dispatch.rs](../../../source/pilot/dispatch.rs) | `bridgepilot-maintenance` | `targets` 核对仓库名单、候选与推送目标，`install` 只维护两个私有 Skill |
-| [forge/installer/install.rs](../../../source/forge/installer/install.rs) | `install` | 按 [assets.toml](../../../source/forge/installer/assets.toml) 预览、安装或升级工厂、项目及用户环境 |
+| [pilot/dispatch.rs](../../../source/pilot/dispatch.rs) | `bridgepilot-maintenance` | `targets` 核对名单、候选与推送目标，`install` 维护两个私有 Skill，预览、备份并退役旧空锁 |
+| [forge/installer/install.rs](../../../source/forge/installer/install.rs) | `install` | 依据 [assets.toml](../../../source/forge/installer/assets.toml) 在工厂、项目或用户级预览、安装、升级并处理历史资产 |
 | [tools/guard_writes.rs](../../../source/forge/tools/guard_writes.rs) | `guard_writes` | 两个项目级 Hook，暂存与待推历史的同源敏感检查 |
 | [tools/cleanup.rs](../../../source/forge/tools/cleanup.rs) | `cleanup` | 运行与构建产物预览、保留、占用核验、按句柄删除 |
 | [tools/sync_memory.rs](../../../source/forge/tools/sync_memory.rs) | `sync_memory` | 已获授权的用户级原生 Memory 共享、冲突及中断恢复 |
@@ -14,7 +14,7 @@
 ## 调用关系
 
 1. 用户调用 BP 私有 Skill。Agent 从本机项目列表读取候选根，`targets` 对照个人地址清单，逐项比对来源与推送端点。目录名不能单独证明仓库身份。批次指纹包含清单、选择条件、候选目录及实际匹配。执行前再次确认每个项目均为同一匹配。
-2. [批量升级](../../../source/pilot/skills/bridgepilot-update/SKILL.md)先核实官方来源，更新本机 BP 私有入口，再复用同一批 BF 成品逐个安装。预览不拉取、构建或写入。
+2. [批量升级](../../../source/pilot/skills/bridgepilot-update/SKILL.md)核实官方来源并更新本机 BP 私有入口。使用同一批 BF 成品，先维护一次用户级工具，再逐仓安装。指定项目也包含本机阶段。各目标独立复查旧调用、处理退役并报告遗留项。预览不拉取、构建或写入。
 3. [批量发布](../../../source/pilot/skills/bridgepilot-release/SKILL.md)逐仓读取项目规则、原生版本和实际安装的 [git-sync](../../../source/forge/templates/skills/git-sync/SKILL.md)。Git、项目构建工具和托管平台完成发布。单个仓库失败保留现场，其余独立项目可继续。
 4. 日常开发、普通同步、清理及 Memory 共享可独立使用 BF。项目内不安装 BP 私有 Skill 或公共 Rust 源码树。
 

@@ -4,6 +4,8 @@ delivery_layout: flat
 
 # BridgePilot Documents
 
+- [BridgePilot 升级改造 V1 · 用户级环境维护与历史资产清理](1_delivery/upgrade-cleanup/requirements_2026-12-14_upgrade-cleanup.md)（TODO-059，本地隔离验证通过，真实环境待验证）。
+
 - [BP 与 BF 整体重构](1_delivery/bp-bf-refactor/requirements_2026-12-13_architecture.md)（3,000 行硬上限已满足，本地验证完成，待试用）。[安装与恢复](../INSTALL.md) · [源码与程序入口](0_architecture/design/source-workspace.md)
 
 - [普通同步授权与运行目录保留规则](1_delivery/runtime-keep/requirements_2026-12-13_sync-cleanup.md)

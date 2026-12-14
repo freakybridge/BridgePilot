@@ -6,7 +6,7 @@
 "codex.agent.xhigh-auditor" = { mode = "managed", target = ".codex/agents/xhigh-auditor.toml", source = "source/forge/templates/agents/xhigh-auditor.toml", sha256 = "0d888ed003879a02724a02cc1ab391468b2fe4fbd96a35c5b6dc1e5d21118044" }
 "codex.config" = { mode = "defaults", target = ".codex/config.toml", source = "source/forge/templates/config.toml", sha256 = "9f5877b1cf54d11eb8a059edd09e3848c9192c3808fe40c825f77e7dd936abe4" }
 "codex.hooks-config" = { mode = "hooks", target = ".codex/hooks.json", source = "source/forge/templates/hooks.json", sha256 = "2ec134de2f3c73e999fb8bf51b8b937c7c357b38dc9113d96d46da17209e9732", history = ["43bada0c80426420c549363514753a791fe4b6221642c68d61dec93cb85504ae","26dea46cbeeefffcbdee08f9218b8c6641f728684dbd01d26a1703ad9c539afe","34489de1e00597fdbc2b45fb53b68f7f24ec2444f8d2731f2c5f9078f6a3bb02","5ea3a3024aafb05209284d434ad4f4635b99bc3cdfcfe7d3dcfef841a7a00767","4b745b0d812e62fc196479160dfdcf9bc8d5476f91d9558c9923fdf9634ee338","edca3c14bc0b0a53bc5a9d27d083ca4120e299e31ccbac0230e453e80e39c106","310803a21cc478d29ef1fe3fa417c873ae72b20e5d19b25a61f73cdf58792e90","1d9bcc1fc431e288d00fa0029df4e3a2afe18b0797913a2e4eb45262bf80f73f","e6f151f599e69fb5d51c77255e3f7963078bac82fc2205498dc737cb0e271bfa","85042ec6965ad9cf07cefe1a08b331d9ce61e6e307764953e59800508094efc0"] }
-"codex.project-workflow.bridgeforge-codex.maintenance.md" = { mode = "managed", target = ".codex/maintenance/bridgeforge-codex/MAINTENANCE.md", source = "source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md", sha256 = "24a0b351e251bcbf6d26ac0280160423339c9d751da641be1c23c45065347c9a", history = ["3e9cdb8262af3918b828816dc8fcbbdf816bcf7f864f58b7426da8478565e2b8","7e6116e397eed70b4d3413ab87f5868c75c9dc0b295e9e58f0f45aafd5e74ae9","35c47bbec618ea0dbd04be5c663ae94d9737e02d886d975cb6a8a967244dfc3c"] }
+"codex.project-workflow.bridgeforge-codex.maintenance.md" = { mode = "managed", target = ".codex/maintenance/bridgeforge-codex/MAINTENANCE.md", source = "source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md", sha256 = "65d89dbc25de0b4015c698ab26f19ac0bfc693907bcea7102843c96d5d7fa00b", history = ["24a0b351e251bcbf6d26ac0280160423339c9d751da641be1c23c45065347c9a","3e9cdb8262af3918b828816dc8fcbbdf816bcf7f864f58b7426da8478565e2b8","7e6116e397eed70b4d3413ab87f5868c75c9dc0b295e9e58f0f45aafd5e74ae9","35c47bbec618ea0dbd04be5c663ae94d9737e02d886d975cb6a8a967244dfc3c"] }
 "codex.project-workflow.change-estimate.skill.md" = { mode = "managed", target = ".codex/maintenance/bridgeforge-codex/skills/change-estimate/SKILL.md", source = "source/forge/templates/internal/change-estimate/SKILL.md", sha256 = "f837152fcef5d3dafe58723bf90ca015f23d02dff118ccb1fb0c009c633e1f72", history = ["6f6b5f3bc6f600c450bc77a2cfa00b31bbb57f32e32817ce5384cd7c5a2413cf"] }
 "codex.internal.sync-docs" = { mode = "managed", target = ".codex/maintenance/bridgeforge-codex/skills/sync-docs/SKILL.md", source = "source/forge/templates/internal/sync-docs/SKILL.md", sha256 = "b26e16a74d0f8de09df66290481e359b448f341f790375d4796ec7af13817797" }
 "codex.project-workflow.archive-scan.skill.md" = { mode = "managed", target = ".codex/skills/archive-scan/SKILL.md", source = "source/forge/templates/skills/archive-scan/SKILL.md", sha256 = "81741eacc43e4c7d297772c031f26638f269444c7eab3c72ca9d34d73cb2f955", history = ["6d2f24e23725ac18fffc31ee4867df0e1626010153cdbdf02f8b59131679dccd","e2ab974e9fc13fb65fd2c28419e1c97c0d0e34c5443a5fa666789558ccf09542"] }
@@ -40,6 +40,87 @@
 "root.agents" = { mode = "public", target = "AGENTS.md", source = "source/forge/templates/AGENTS.md", sha256 = "12d39973597209d185aa96c5b6fd30783a45ddd82d4d325dacb4256321c3e5e5", history = ["831d842b596380976eb99a691074e051cec6ce5e2aac632cd1e21e843909f1d8","da5912dc6fe4b0b1977c1e3e2f134368468712500d2d609980b4c4fee39b0bdc"] }
 "codex.user-agents" = { mode = "user", target = "AGENTS.md", source = "source/forge/installer/user-agents.md", sha256 = "73381a3744d898c3b6c66678d0b250e7e64c94541ac45c60403f07da496aa57a" }
 "tool.sync_memory" = { mode = "user_tool", target = "bridgeforge/bin/sync_memory.exe", source = "sync_memory" }
+
+# Pre-split Windows builds. Pin both executable and matching original receipt, never just the local receipt.
+"legacy.project.cli" = { mode = "project_legacy", target = ".deps/bridgeforge/bin/bridgeforge.exe", pair = "legacy.project.cli.receipt", history = ["17cee7213e9fa24be653895baa3531a0c79d531f31ba2b425912b828ffd17097"] }
+"legacy.project.cli.receipt" = { mode = "project_legacy", target = ".deps/bridgeforge/bin/build-receipt-cli.json", pair = "legacy.project.cli", history = ["3580df7300d4cb1dc0fac3b995cbf1fa230bd23f970e8827992d30c43702aab2"] }
+"legacy.project.hook" = { mode = "project_legacy", target = ".deps/bridgeforge/bin/bridgeforge-hook.exe", pair = "legacy.project.hook.receipt", history = ["630d475dd188f6b611d6b083cea106a69979700b447db5f437759d0ac3c75980"] }
+"legacy.project.hook.receipt" = { mode = "project_legacy", target = ".deps/bridgeforge/bin/build-receipt-hook.json", pair = "legacy.project.hook", history = ["66dbac3a5ded7e7ba9aaa3f45960ade9ce03b4e9c7883e671516b992bfbaeb97"] }
+"legacy.factory.cli" = { mode = "factory_legacy", target = ".build/bridgeforge/bin/bridgeforge.exe", pair = "legacy.factory.cli.receipt", history = ["3ea33013f5edd612f2a69b02b3968681d8d3375a86bde3ad706cf141d932026b"] }
+"legacy.factory.cli.receipt" = { mode = "factory_legacy", target = ".build/bridgeforge/bin/build-receipt-cli.json", pair = "legacy.factory.cli", history = ["718f972ce439136513a46567607e11c2d75d545afa59e75b7f1e25d69a4850fe"] }
+"legacy.factory.hook" = { mode = "factory_legacy", target = ".build/bridgeforge/bin/bridgeforge-hook.exe", pair = "legacy.factory.hook.receipt", history = ["e4357bbe88bcc1c25809da598628890874ee7e1125fbea8627ca4c6b033cb49a"] }
+"legacy.factory.hook.receipt" = { mode = "factory_legacy", target = ".build/bridgeforge/bin/build-receipt-hook.json", pair = "legacy.factory.hook", history = ["818f1e0a3fffc0e6f901a1cf61dfbcc847cf450b978e08a286f69ce2faf50e39"] }
+"legacy.factory.factory" = { mode = "factory_legacy", target = ".build/bridgeforge/bin/bridgeforge-factory.exe", pair = "legacy.factory.factory.receipt", history = ["08879110c5db261f4f87f03d90b206cac6b6a3c73533fff948d3c59b14a7f272"] }
+"legacy.factory.factory.receipt" = { mode = "factory_legacy", target = ".build/bridgeforge/bin/build-receipt-factory.json", pair = "legacy.factory.factory", history = ["7eddfa0009fd276cdff979776a9fa8a7f139403efb2cd01356bf0774d026dab4"] }
+"legacy.profile.cli" = { mode = "profile_legacy", target = "bin/bridgeforge.exe", pair = "legacy.profile.cli.receipt", history = ["4a1979ad7ab73bcd3500d0c9d48ad7c9de41660548d1433adc8217970d164d99"] }
+"legacy.profile.cli.receipt" = { mode = "profile_legacy", target = "bin/bridgeforge-cli-provenance.json", pair = "legacy.profile.cli", history = ["74570254731686dda3c5cf2b598d2b013be89967d2a081fda83604126c7ae7b5"] }
+
+# Legacy project output. Unknown content always stays pending an explicit per-file decision.
+"legacy.project.stamp" = { mode = "project_legacy", target = ".bridgeforge_codex_version" }
+"legacy.project.find-doc.map.md" = { mode = "project_legacy", target = ".runtime/bridgeforge-codex/find-doc.map.md", history = ["c3e829bbb43ba26eee9e07165fce285d0567f009597234587e48aa6a3d066bc1","ecd5ebd1e44070966cabd6a78a0f63aa4805afcb0216cfb7d89383ba2a4701a6","ddf2ae65efff2996f0f2017bb30f091ab2856077c169c349bdee46f5a654f34e","d805e62000070079ca07c620ea86228d0ec8aea66b786364e51a8df124cbbd13"] }
+"legacy.project.sync-docs.map.md" = { mode = "project_legacy", target = ".runtime/bridgeforge-codex/sync-docs.map.md", history = ["de8943271e8d2d067f0b6fa132a9178e8281bcd9572400c95c3d0e35f83d2b43","cf45210977a03159e2713438047da761f0821e78bd7d8979386f4ccb41e2aa77","14c14aab598f54fccd3f75c3b5e411a0d2df604705f080e125549ec2fdb70823","8eedf18338e70852d7ba3cfabeea4ea6e81a088989c5fc8552ed0a7ad4ec8ebe"] }
+"legacy.project.high-cost-reminder" = { mode = "project_legacy", target = ".runtime/bridgeforge-codex/high-cost-reminder", tree = true, history = ["52be384263a8ae536aa35c7986cfe19850f6c306b3a6c4c3b86d8aad6ac2561c","dae38ebad4382534e6db488bde0fc981dc280c07ad373cc951d0710deeefd0fd","7cf0289378c9216da039d37e6123ff6a1705d47fec67614f8a5bb269ff221336","fcad4af568f9e59a959e031178110531e857cdf62a1f94d4738da2a5240e8376"] }
+"legacy.project.native-release" = { mode = "project_legacy", target = ".runtime/bridgeforge-codex/native-release", tree = true }
+"legacy.project.release-preparation" = { mode = "project_legacy", target = ".runtime/bridgeforge-codex/release-preparation", tree = true }
+"legacy.project.project-sync.lock" = { mode = "project_legacy", target = ".runtime/bridgeforge-codex/project-sync.lock", history = ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"] }
+
+# Profile inventory. Skill tree hashes verified against b440ea2 installation records.
+"legacy.profile.skill.archive-scan" = { mode = "profile_legacy", target = "skills/archive-scan", tree = true, history = ["a49fae80b1a4743ac14db0b9183c8de141bdd02b57d2d9b77542803bd02a9801"] }
+"legacy.profile.skill.autopilot" = { mode = "profile_legacy", target = "skills/autopilot", tree = true, history = ["09db2ab8976c7dff399ce52fee11532727b410202b4f795699e8ee047f929ac3"] }
+"legacy.profile.skill.bridgeforge-codex" = { mode = "profile_legacy", target = "skills/bridgeforge-codex", tree = true, history = ["e84ca9ed9cee93535b00cef71d3b622da58335b83f6765ff1a6a109bf5cad3e0"] }
+"legacy.profile.skill.cleanup" = { mode = "profile_legacy", target = "skills/cleanup", tree = true, history = ["8f707c88d49d0c05f1782cd920117125555b59d15ea6db669c0898e69c9ab827"] }
+"legacy.profile.skill.collab" = { mode = "profile_legacy", target = "skills/collab", tree = true, history = ["9847f6038c3dee611e7d0ef9711fcc7d57ec6334aec903e03808c15ab929aaea"] }
+"legacy.profile.skill.confirm" = { mode = "profile_legacy", target = "skills/confirm", tree = true, history = ["1899fe35253b55530de62b51e22a4f03d62cc44ad61ca376b8ba24f30cd1e510"] }
+"legacy.profile.skill.create-worktree" = { mode = "profile_legacy", target = "skills/create-worktree", tree = true, history = ["4c97c609f77678dc6e2ef94fa8dff19ee54080b119011aef932b3b966203390c"] }
+"legacy.profile.skill.debate" = { mode = "profile_legacy", target = "skills/debate", tree = true, history = ["201336e788ff0bf27e2da602087da101c91ee06e952775795a554e405680e753"] }
+"legacy.profile.skill.develop" = { mode = "profile_legacy", target = "skills/develop", tree = true, history = ["6879f004c8e61cc738ca64ad7e39e598efb2285ee51a80a04c469422a8f1a7ae"] }
+"legacy.profile.skill.escalate" = { mode = "profile_legacy", target = "skills/escalate", tree = true, history = ["ac64ed708c57f9d0a0a1186e5fd4efcd30d2bdf69bae8a291a400e9398ffa569"] }
+"legacy.profile.skill.explain" = { mode = "profile_legacy", target = "skills/explain", tree = true, history = ["d2278b92aae015cdf141dd1a00f95dea878280db09b02508df59fc236f19543d"] }
+"legacy.profile.skill.find-doc" = { mode = "profile_legacy", target = "skills/find-doc", tree = true, history = ["33c5b06287918f98b25392ab377755f0c45858e10313a431d2c4ff9d7f45ea29"] }
+"legacy.profile.skill.focus" = { mode = "profile_legacy", target = "skills/focus", tree = true, history = ["ab8bee934694f2605dd637c9dea619ff0fca221d7f27133d39f2bbb1167ca04e"] }
+"legacy.profile.skill.git-sync" = { mode = "profile_legacy", target = "skills/git-sync", tree = true, history = ["63edf02d700c17e47f2904b9389fe9985f7ba6a73bd9e71bf074a199c92c9e25"] }
+"legacy.profile.skill.plan" = { mode = "profile_legacy", target = "skills/plan", tree = true, history = ["bda805b7fe2f7a3d794d89cbd9324b8342e89e0178611e62c5c88544efb44852"] }
+"legacy.profile.skill.refactor-scan" = { mode = "profile_legacy", target = "skills/refactor-scan", tree = true, history = ["7c93d8767fb67f35cf667dda0bd326cfb7096e9b1d167f51862fb5b5c0d22944"] }
+"legacy.profile.skill.spinoff" = { mode = "profile_legacy", target = "skills/spinoff", tree = true, history = ["654642d80c0a2f2af238514aa64cf56284ca971d6d2145d94c740eaffe8e989a"] }
+"legacy.profile.skill.summary" = { mode = "profile_legacy", target = "skills/summary", tree = true, history = ["8075d2169cd5f88ce191e979d2868b3ba9a35493a93602aa12d2e5cf093951a8"] }
+"legacy.profile.skill.sync-docs" = { mode = "profile_legacy", target = "skills/sync-docs", tree = true, history = ["978829e368767ef7bc67cd772f33407eff69a0916afbb51573fe414e2bab0b92"] }
+"legacy.profile.skill.todo" = { mode = "profile_legacy", target = "skills/todo", tree = true, history = ["5ae00e57f612918f62fae1037ff054f987dbb9576d0ee86848d549a004fa3321"] }
+"legacy.profile.public-build" = { mode = "profile_legacy", target = ".cache/bridgeforge/public-build", tree = true, history = ["bcbb2cb0590ee3c2dbc97ee5c474f00840d480be612769160c725fff3f071e40"] }
+"legacy.profile.public-ready" = { mode = "profile_legacy", target = ".cache/bridgeforge/public-ready", tree = true, history = ["27b5658a14dc01ed4c782ab847d9ed43073fbb312b4a8d758b6965c4cbf3a2da"] }
+"legacy.profile.settings.json" = { mode = "profile_legacy", target = "settings.json" }
+"legacy.profile.settings.json.pre-skill-sync-user-level.bak" = { mode = "profile_legacy", target = "settings.json.pre-skill-sync-user-level.bak" }
+"legacy.profile.bridgeforge-codex-managed.json" = { mode = "profile_legacy", target = "bridgeforge-codex-managed.json" }
+"legacy.profile.native-memory-sync.health" = { mode = "profile_legacy", target = ".bridgeforge-codex/native-memory-sync/health.json" }
+"legacy.profile.native-memory-sync.hook-attempt" = { mode = "profile_legacy", target = ".bridgeforge-codex/native-memory-sync/hook-attempt.json" }
+
+# Python-era candidates: no trusted history means no automatic deletion.
+"legacy.profile.scripts.archive_scan.py" = { mode = "profile_legacy", target = "scripts/archive_scan.py" }
+"legacy.profile.scripts.audit_user_allow.py" = { mode = "profile_legacy", target = "scripts/audit_user_allow.py" }
+"legacy.profile.scripts.bridgeforge_switch.py" = { mode = "profile_legacy", target = "scripts/bridgeforge_switch.py" }
+"legacy.profile.scripts.memory_rebuild_index.py" = { mode = "profile_legacy", target = "scripts/memory_rebuild_index.py" }
+"legacy.profile.scripts.memory_search.py" = { mode = "profile_legacy", target = "scripts/memory_search.py" }
+"legacy.profile.hooks.allow_memory_write.py" = { mode = "profile_legacy", target = "hooks/allow_memory_write.py" }
+"legacy.profile.hooks.clarify_reminder.py" = { mode = "profile_legacy", target = "hooks/clarify_reminder.py" }
+"legacy.profile.hooks.config_health_check.py" = { mode = "profile_legacy", target = "hooks/config_health_check.py" }
+"legacy.profile.hooks.context_warning.py" = { mode = "profile_legacy", target = "hooks/context_warning.py" }
+"legacy.profile.hooks.enforce_no_effortlevel.py" = { mode = "profile_legacy", target = "hooks/enforce_no_effortlevel.py" }
+"legacy.profile.hooks.fallback_smell_check.py" = { mode = "profile_legacy", target = "hooks/fallback_smell_check.py" }
+"legacy.profile.hooks.find_doc_reminder.py" = { mode = "profile_legacy", target = "hooks/find_doc_reminder.py" }
+"legacy.profile.hooks.focus_reminder.py" = { mode = "profile_legacy", target = "hooks/focus_reminder.py" }
+"legacy.profile.hooks.githooks_path_check.py" = { mode = "profile_legacy", target = "hooks/githooks_path_check.py" }
+"legacy.profile.hooks.memory_junction_check.py" = { mode = "profile_legacy", target = "hooks/memory_junction_check.py" }
+"legacy.profile.hooks.memory_lint.py" = { mode = "profile_legacy", target = "hooks/memory_lint.py" }
+"legacy.profile.hooks.mirror_drift_check.py" = { mode = "profile_legacy", target = "hooks/mirror_drift_check.py" }
+"legacy.profile.hooks.requirements_check.py" = { mode = "profile_legacy", target = "hooks/requirements_check.py" }
+"legacy.profile.hooks.rule_index_check.py" = { mode = "profile_legacy", target = "hooks/rule_index_check.py" }
+"legacy.profile.hooks.rule_size_check.py" = { mode = "profile_legacy", target = "hooks/rule_size_check.py" }
+"legacy.profile.hooks.session_snapshot.py" = { mode = "profile_legacy", target = "hooks/session_snapshot.py" }
+"legacy.profile.hooks.show_state.py" = { mode = "profile_legacy", target = "hooks/show_state.py" }
+"legacy.profile.hooks.skill_sync_check.py" = { mode = "profile_legacy", target = "hooks/skill_sync_check.py" }
+"legacy.profile.hooks.stall_warning.py" = { mode = "profile_legacy", target = "hooks/stall_warning.py" }
+"legacy.profile.hooks.target_cleanup.py" = { mode = "profile_legacy", target = "hooks/target_cleanup.py" }
+"legacy.profile.hooks.test_receipt.py" = { mode = "profile_legacy", target = "hooks/test_receipt.py" }
+"legacy.profile.hooks.version_check.py" = { mode = "profile_legacy", target = "hooks/version_check.py" }
 "codex.doc.0_architecture-seed" = { mode = "seed", target = "doc/0_architecture/.gitkeep", source = "source/forge/templates/doc/0_architecture/.gitkeep", sha256 = "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b" }
 "codex.doc.1_delivery-seed" = { mode = "seed", target = "doc/1_delivery/.gitkeep", source = "source/forge/templates/doc/1_delivery/.gitkeep", sha256 = "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b" }
 "codex.doc.2_bugs-seed" = { mode = "seed", target = "doc/2_bugs/.gitkeep", source = "source/forge/templates/doc/2_bugs/.gitkeep", sha256 = "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b" }
