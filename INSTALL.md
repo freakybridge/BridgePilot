@@ -44,16 +44,17 @@ if ($LASTEXITCODE -ne 0) { throw 'Check backup and local state' }
 ```
 
 4. 打开新 Codex 会话确认项目指令、Skill 来源和 Hook 注册。公共工具位于 `.deps/bridgeforge/bin/`，不复制工厂或 Rust 工具源码。换机或干净克隆后再次执行升级以恢复未纳入 Git 的成品。业务 Hook、Skill、源码、文档及 AGENTS 项目区归项目所有。确认本机完整安装时也执行[个人环境](#bf-个人环境)步骤，该步骤每台电脑执行一次。
-5. 旧项目首次升级会按已核实摘要退役公共源码副本及旧公共入口。有旧运行资料时先看[旧版运行目录升级](#旧版运行目录升级)。新旧目标并存、额外 JSON、同名私有文件或未知修改先保留并解决来源。项目独有的原生发布声明保留，切换到项目自己的 Git、版本和构建流程。旧 Git Hook、旧发布驱动或旧注册如仍在使用，先检查业务依赖并按授权备份、退役，不自动删除其他项目资产。
+5. 旧项目首次升级会按已核实摘要退役公共源码副本及旧公共入口。有旧运行资料时先看[旧版运行目录升级](#旧版运行目录升级)。新旧目标并存、额外 JSON、同名私有文件或未知修改先保留并解决来源。项目独有的原生发布声明保留，切换到项目自己的 Git、版本和构建流程。清单之外的 Git Hook、业务注册和项目资产保持原位。
 6. 使用 `$cleanup preview` 复核成品和调用链。运行目录首层只保留用户指定的 `keep-` 项，`.deps/` 全部保留，`.build/` 需要明确列出当前成品。执行清理前先安全保存仍要使用的升级备份。
 
 ## 历史资产处理
 
 适用于 BF 的 `--project`、`--user` 和 `--factory`，每个目标独立预览和应用，同版本也检查。BP 私有入口和旧清单由下文的 BP 安装命令处理。升级不调用普通 `cleanup`。
 
-1. CLI 根据清单、摘要、登记、禁用状态和占用情况判断。核查范围包括目标配置、Hook、登记的旧脚本、自动化、项目实际 Git Hook 路径、可见进程和 Windows 计划任务。它不遍历任意业务脚本，也无法确认外部主机、不可见进程或旧会话中的所有调用。已知额外依赖时停止相关写入。旧参数 `--references-reviewed` 仅兼容旧命令，不能放行退役。
-2. CLI 自动退役有充分证据且通过检查的资产，原地保留 `kept` 及受阻的 `blocked`，只对 `review` 项询问“退役 / 保留”。未答不移除，按待处理报告。决定仅本批有效。损坏的登记或无法检查的任务会保护相关项，独立项可以继续。不要输出凭据或个人配置正文。
-3. 选择标识是 `review` 返回的相对路径。仅原样逐项传入 `--retire` 或 `--preserve`，现存的配对程序和收据一起选择。加上选择重新预览，核对 `evidence`、批准项、变化和最新指纹。下面的例子仅适用于预览已列出对应路径，且用户已明确选择退役的情形。
+1. 升级默认清理已淘汰的骨架资产，无须额外开关。CLI 只在当前安装范围内核对[退役清单](source/forge/installer/assets.toml)中的指定路径及原版摘要。BF 的 `changes` 中，`action=retire` 是删除清单，`reason=obsolete` 表示已淘汰原版，`reason=approved` 表示本次明确同意退役。另见 `empty` 中安排移除的空目录。
+2. 原版自动退役，修改过或无法确认原版的候选进入 `review`。只问“退役 / 保留”，未答保留并报告待处理，下次升级重新判断。不能仅凭 `settings.json` 这样的通用文件名认定归属。当前骨架、未登记的个人文件和原生 Memory 不参与退役。占用、链接等受阻项列在 `blocked`，不得强行删除。
+3. 清理不分析调用关系。外部脚本或旧会话若仍调用已淘汰的文件，升级后可能找不到原路径。安装器不代改外部调用，旧参数 `--references-reviewed` 不影响清单。普通清理的进程保护、Memory 的计划任务管理和安装时对现行 Hook 的合并校验保持不变。
+4. 选择标识是 `review` 返回的相对路径。仅原样逐项传入 `--retire` 或 `--preserve`，现存的配对程序和收据一起选择。加上选择重新预览，核对 `evidence`、批准项、变化和最新指纹。下面的例子仅适用于预览已列出对应路径，且用户已明确选择退役的情形。
 
 ```powershell
 $target = @('--project', $project)
@@ -69,7 +70,7 @@ $after.changes
 $after.approved
 ```
 
-4. 核对上一步结果后执行应用。没有人工决定时省略选择参数，使用此次无选择预览的指纹。最终检查去掉已消费的选择，保留其他参数。
+5. 核对上一步结果后执行应用。没有人工决定时省略选择参数，使用此次无选择预览的指纹。最终检查去掉已消费的选择，保留其他参数。
 
 ```powershell
 & .\.build\bridgeforge\cargo\release\install.exe @target @choice --apply $after.fingerprint
@@ -78,7 +79,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Check recovery before continuing' }
 if ($LASTEXITCODE -ne 0) { throw 'Target not current' }
 ```
 
-5. 分开报告安装和清理。安装看 `install_status`，清理看 `cleanup_status`。后者的 `clean` 表示无需处理，`completed` 表示本次处理完毕，`pending` 可能仍有待执行、未答或受阻项，`failed` 表示执行失败。先核对退出码及 `gaps`，不能只看 `current`。通过 `changes`、`empty` 和 `approved` 区分自动与批准的退役。`--check` 不带本次选择，会重新列出保留项，同批按应用结果汇报。发现新增问题或旧目录再生要报告，不循环删除。
+6. 分开报告安装和清理。安装看 `install_status`，清理看 `cleanup_status`。后者的 `clean` 表示无需处理，`completed` 表示本次处理完毕，`pending` 可能仍有待执行、未答或受阻项，`failed` 表示执行失败。先核对退出码及 `gaps`，不能只看 `current`。通过 `changes`、`empty` 和 `approved` 区分自动与批准的退役。`--check` 不带本次选择，会重新列出保留项，同批按应用结果汇报。发现新增问题或旧目录再生要报告，不循环删除。
 
 升级保留决定不改变普通 `$cleanup` 的范围。它会清除新旧 `.runtime/` 骨架运行产物，包括已结束事务的恢复副本。需要继续留存的资料先由用户安排保存。工具与安装依据由受管文件、原生清单和工具摘要提供，清空后无须手工补回旧锁、目录或备份。运行中的事务应先完成或恢复。
 
@@ -112,7 +113,7 @@ if ($LASTEXITCODE -ne 0) { throw 'User install failed' }
 & .\.build\bridgeforge\cargo\release\install.exe --user --check
 ```
 
-按[历史资产处理](#历史资产处理)检查旧调用。核对程序与同批成品及 `tools.sha256` 后，只读运行 `sync_memory.exe status | Out-String`，检查退出码。保护个人配置、业务 Hook、两代原生 Memory 和有效设备授权。旧授权不自动沿用。首次启用、注册定时任务、更换仓库、改变共享范围均需另行授权。
+按[历史资产处理](#历史资产处理)核对删除清单。核对程序与同批成品及 `tools.sha256` 后，只读运行 `sync_memory.exe status | Out-String`，检查退出码。保护个人配置、业务 Hook、两代原生 Memory 和有效设备授权。旧授权不自动沿用。首次启用、注册定时任务、更换仓库、改变共享范围均需另行授权。
 
 ### 开启共享
 

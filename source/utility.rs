@@ -24,22 +24,12 @@ pub fn task_command() -> Result<Command> {
     Ok(Command::new(root.join("System32/schtasks.exe")))
 }
 
-pub fn task_fields(query: &[&str]) -> Result<Vec<(String, String)>> {
+pub fn task_fields(name: &str) -> Result<Vec<(String, String)>> {
     use xml::reader::{EventReader, XmlEvent};
     let mut cmd = task_command()?;
-    let bytes = checked(cmd.arg("/Query").args(query).arg("/XML"), &[], 20)?;
+    let xml = checked(cmd.args(["/Query", "/TN", name, "/XML"]), &[], 20)?;
     let mut fields = Vec::new();
     let mut key = String::new();
-    // /query /xml wraps separately declared task documents in <Tasks>.
-    let xml = if query.is_empty() {
-        let text = String::from_utf8_lossy(&bytes);
-        ensure!(text.trim_start().starts_with("<Tasks>"), "invalid tasks");
-        let declarations = regex::Regex::new(r"<\?xml\s[^>]*\?>")?;
-        let document = declarations.replace_all(&text, "");
-        document.into_owned().into_bytes()
-    } else {
-        bytes
-    };
     for event in EventReader::new(xml.as_slice()) {
         match event? {
             XmlEvent::StartElement { name, .. } => key = name.local_name,
@@ -126,10 +116,7 @@ impl Audit {
 
 pub fn processes() -> sysinfo::System {
     use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
-    let always = UpdateKind::Always;
-    let info = ProcessRefreshKind::nothing()
-        .with_exe(always)
-        .with_cmd(always);
+    let info = ProcessRefreshKind::nothing().with_exe(UpdateKind::Always);
     System::new_with_specifics(RefreshKind::nothing().with_processes(info))
 }
 

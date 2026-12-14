@@ -29,8 +29,6 @@ const INPUTS: [(&str, &[u8]); 3] = [
 const LIMIT: u64 = 16 << 20;
 const TOOLS: &str = ".deps/bridgeforge/bin";
 const FACTORY: &str = ".build/bridgeforge/bin";
-const LEDGER: &str = "bridgeforge-codex-managed.json";
-const ATTEMPT: &str = ".bridgeforge-codex/native-memory-sync/hook-attempt.json";
 const PREFIX: &str = "bridgeforge-codex.project-hook.v1:";
 
 #[derive(Parser, Serialize)]
@@ -48,7 +46,7 @@ struct Args {
     #[command(flatten)]
     #[serde(skip)]
     run: bridge_utility::Run,
-    /// Compatibility only. Cannot bypass CLI checks.
+    /// Accepted for compatibility with older clients. No effect on the plan.
     #[arg(long, hide = true)]
     #[serde(skip)]
     references_reviewed: bool,
@@ -118,35 +116,18 @@ fn ancestors(dirs: &mut BTreeSet<PathBuf>, file: &Path, base: &Path) {
     }
 }
 
-#[derive(Default)]
-struct References {
-    unknown: bool,
-    task_error: Option<String>,
-    running: BTreeSet<String>,
-    old_call: bool,
-    sources: BTreeMap<String, String>,
-    disabled: BTreeSet<PathBuf>,
-    records: Value,
-}
-
-fn normalize(text: &str) -> String {
-    text.trim_start_matches(r"\\?\")
-        .to_ascii_lowercase()
-        .replace("\\\\", "/")
-        .replace('\\', "/")
-}
-
-impl References {
-    fn inventory(&self, root: &Path, a: &Asset, files: &mut Files, audit: &Audit) -> Result<bool> {
-        let key = &a.target;
+impl Asset {
+    fn inventory(&self, root: &Path, files: &mut Files) -> Result<bool> {
+        let key = &self.target;
         let base = safe(root, key)?;
         if !base.try_exists()? {
             return Ok(false);
         }
-        ensure!((a.tree || a.empty_only) == base.is_dir(), "unexpected type");
-        ensure!(!audit.blocked.contains_key(key), "invalid reference data");
-        self.available(root, key)?;
-        if a.empty_only {
+        ensure!(
+            (self.tree || self.empty_only) == base.is_dir(),
+            "unexpected type"
+        );
+        if self.empty_only {
             return Ok(false);
         }
         let mut total = 0;
@@ -157,146 +138,45 @@ impl References {
                 continue;
             }
             let name = relative(root, &file)?;
-            if a.tree {
-                self.available(root, &name)?;
-            }
             let bytes = read_file(&file, retirement_file(&file)?, LIMIT)?;
             total += bytes.len();
             ensure!(total <= 128 << 20, "oversize historical tree");
             let hash = sha256(&bytes);
             files.insert(name, (bytes, hash));
         }
-        let digest = if a.tree {
-            let mut tree = String::new();
-            for (name, (_, hash)) in files.iter() {
-                tree.push_str(&format!("{}\n{hash}\n", &name[key.len() + 1..]));
-            }
-            sha256(tree.as_bytes())
-        } else {
-            files.get(key).context("missing asset")?.1.clone()
-        };
-        if a.mode == Mode::Retire {
-            return Ok(a.known(&digest, &files[key].0));
+        if !self.tree {
+            let (bytes, hash) = files.get(key).context("missing asset")?;
+            return Ok(match self.mode {
+                Mode::Retire => self.known(hash, bytes),
+                Mode::ProfileLegacy if key.ends_with(".py") || key == "settings.json" => {
+                    self.known(hash, bytes)
+                }
+                _ => self.history.contains(hash),
+            });
         }
-        let known = a.history.contains(&digest);
-        if let Some(skill) = key.strip_prefix("skills/") {
-            ensure!(!audit.blocked.contains_key(LEDGER), "invalid skill ledger");
-            let registered =
-                self.records["records"][skill]["content_hash"] == format!("sha256:{digest}");
-            return Ok(known && registered && self.disabled.contains(&base.join("SKILL.md")));
+        let mut tree = String::new();
+        for (name, (_, hash)) in files.iter() {
+            tree.push_str(&format!("{}\n{hash}\n", &name[key.len() + 1..]));
         }
-        if key.ends_with("/native-release") && !known {
+        if self.history.contains(&sha256(tree.as_bytes())) {
+            return Ok(true);
+        }
+        if key.ends_with("/native-release") {
             return finished(key, files);
         }
-        Ok(known && !(a.mode == Mode::ProfileLegacy && a.pair.is_some() && self.old_call))
-    }
-
-    fn inspect(&mut self, key: &str, path: &Path, plan: &mut Plan) -> Result<()> {
-        let Some(data) = read(path, LIMIT)? else {
-            return Ok(());
-        };
-        let change = plan.changes.iter().find(|c| c.path == path);
-        let bytes = change.and_then(|c| c.after.as_deref()).unwrap_or(&data);
-        let text = std::str::from_utf8(utf8(bytes))?;
-        let mut lower = normalize(text);
-        let kept = &mut plan.audit.kept;
-        if key.ends_with(".json") {
-            let doc: Value = serde_json::from_str(text)?;
-            if key == LEDGER {
-                let valid = doc["schema_version"] == 1 && doc["platform"] == "codex";
-                ensure!(valid && doc["records"].is_object(), "invalid ledger");
-                self.records = doc;
-                return Ok(());
-            }
-        }
-        if key.ends_with(".toml") {
-            let mut doc: Value =
-                toml_edit::de::from_str(text).map_err(|_| anyhow::anyhow!("invalid TOML"))?;
-            if key.starts_with("automations/") && doc["status"] == "PAUSED" {
-                if lower.contains("bridgeforge") {
-                    kept.insert(key.into(), "paused automation".into());
-                }
-                return Ok(());
-            }
-            if key == "config.toml" {
-                if lower.contains("bridgeforgecodex") {
-                    let trust = "config.toml#BridgeForgeCodex";
-                    kept.insert(trust.into(), "historical trust".into());
-                }
-                let list = doc.pointer_mut("/skills/config");
-                for e in list.and_then(Value::as_array_mut).into_iter().flatten() {
-                    if e["enabled"] == false && e["path"].is_string() {
-                        self.disabled.insert(e["path"].as_str().unwrap().into());
-                        e["path"] = Value::Null;
-                    }
-                }
-                lower = normalize(&doc.to_string());
-            }
-        }
-        self.sources.insert(key.into(), lower);
-        Ok(())
-    }
-    fn external(&mut self) -> Result<()> {
-        for p in bridge_utility::processes().processes().values() {
-            if p.pid().as_u32() == std::process::id() {
-                continue;
-            }
-            let exe = p.exe().map(Path::as_os_str).unwrap_or(p.name());
-            for arg in std::iter::once(exe).chain(p.cmd().iter().skip(1).map(|a| a.as_os_str())) {
-                let value = normalize(&arg.to_string_lossy());
-                if executable(&value) {
-                    let leaf = value.rsplit('/').next().unwrap();
-                    let absolute = Path::new(&value).is_absolute();
-                    let name = if absolute { &value } else { leaf };
-                    self.running.insert(name.into());
-                }
-            }
-        }
-        let tasks = self.sources.entry("scheduled task".into()).or_default();
-        for (key, value) in bridge_utility::task_fields(&[])? {
-            if matches!(key.as_str(), "Command" | "Arguments") {
-                tasks.push_str(&format!("\n{}", normalize(&value)));
-            }
-        }
-        Ok(())
-    }
-
-    fn available(&self, root: &Path, key: &str) -> Result<()> {
-        let lower = key.to_ascii_lowercase();
-        let leaf = lower.rsplit('/').next().unwrap();
-        let program = executable(leaf);
-        if program {
-            if let Some(err) = &self.task_error {
-                anyhow::bail!("task check: {err}");
-            }
-            let full = normalize(&root.join(key).to_string_lossy());
-            let live = self.running.contains(&full) || self.running.contains(leaf);
-            ensure!(!live, "running process");
-        }
-        let callable = program || key.starts_with("skills/");
-        ensure!(!(self.unknown && callable), "incomplete reference check");
-        for (source, text) in &self.sources {
-            if source == key {
-                continue;
-            }
-            let direct = text.contains(&lower);
-            let unqualified = |i: usize| !text[..i].ends_with('/') || text[..i].ends_with("./");
-            let bare = program && text.match_indices(leaf).any(|(i, _)| unqualified(i));
-            let memory = key == "bin/bridgeforge.exe" && text.contains("memory-sync hook");
-            let hit = direct || bare || memory;
-            ensure!(!hit, "referenced by {source}");
-        }
-        Ok(())
+        Ok(false)
     }
 }
 
-fn executable(s: &str) -> bool {
-    let extensions = [".py", ".ps1", ".exe", ".cmd", ".bat", ".vbs", ".js", ".sh"];
-    extensions.iter().any(|ext| s.ends_with(ext))
+// Extra fields may be user additions. Only the verified completion marker can stand alone.
+fn only_fields(value: &Value, allowed: &[&str]) -> bool {
+    value
+        .as_object()
+        .is_some_and(|m| m.keys().all(|k| allowed.contains(&k.as_str())))
 }
 
-// A changed multi-attempt archive needs review, even when its last attempt succeeded.
 fn finished(base: &str, files: &Files) -> Result<bool> {
+    let mut original = true;
     for (name, (bytes, _)) in files {
         let leaf = &name[base.len() + 1..];
         if leaf == "operation.lock" && bytes.is_empty() {
@@ -318,8 +198,21 @@ fn finished(base: &str, files: &Files) -> Result<bool> {
         let oid = commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit());
         let valid = oid && row["commit"] == commit && row["previous_attempt"].is_null();
         ensure!(valid, "missing commit or history");
+        let identity = ["schema", "repository", "tag", "version", "product"];
+        let result = ["status", "operation", "publication_verified", "commit"];
+        let state = [
+            "schema",
+            "status",
+            "commit",
+            "plan",
+            "result",
+            "previous_attempt",
+        ];
+        original = only_fields(&row, &state)
+            && only_fields(p, &identity)
+            && only_fields(r, &[identity.as_slice(), &result].concat());
     }
-    Ok(true)
+    Ok(original)
 }
 
 struct Install {
@@ -367,7 +260,7 @@ impl Install {
         Ok(data)
     }
 
-    fn plan(&self) -> Result<Plan> {
+    fn plan(&self, prior_audit: Option<&Audit>) -> Result<Plan> {
         verify_sources(&self.source, &INPUTS)?;
         let mut plan = Plan::default();
         let mut receipt = BTreeMap::new();
@@ -475,7 +368,7 @@ impl Install {
         if previous.as_ref() != Some(&data) {
             plan.changes.push(Change::new(path, previous, Some(data)));
         }
-        self.legacy(&mut plan)?;
+        self.legacy(&mut plan, prior_audit)?;
         if args.project.is_some() {
             self.check_project(&mut plan)?;
         }
@@ -501,66 +394,7 @@ impl Install {
         Ok(plan)
     }
 
-    fn references(&self, plan: &mut Plan) -> Result<References> {
-        let root = &self.root;
-        let mut usage = References::default();
-        let mut sources = Vec::new();
-        let kept = &mut plan.audit.kept;
-        if self.args.user {
-            let configs = ["config.toml", "hooks.json", "settings.json", LEDGER];
-            sources.extend(configs.map(|s| root.join(s)));
-            for a in self.assets.values() {
-                if a.mode == Mode::ProfileLegacy && a.target.ends_with(".py") {
-                    sources.push(root.join(&a.target));
-                }
-            }
-            for dir in ["", "backups", "automations"] {
-                let parent = root.join(dir);
-                check_path(&parent)?;
-                if !parent.is_dir() {
-                    continue;
-                }
-                for entry in fs::read_dir(parent)? {
-                    let path = entry?.path();
-                    let key = relative(root, &path)?;
-                    let historical = key.contains("bridgeforge-backup-")
-                        || key.contains("bridgeforge-codex-skills-junction-");
-                    if historical {
-                        kept.insert(key, "protected backup or junction".into());
-                    } else if dir == "automations" && path.is_dir() {
-                        sources.push(path.join("automation.toml"));
-                    }
-                }
-            }
-        } else {
-            sources.extend([".codex/config.toml", ".codex/hooks.json"].map(|s| root.join(s)));
-            let mut git = bridge_utility::git(root)?;
-            let check = checked(git.args(["rev-parse", "--git-path", "hooks"]), &[], 10)?;
-            let dir = root.join(bridge_utility::output_line(check)?);
-            if !dir.starts_with(root) || dir == *root || check_path(&dir).is_err() {
-                usage.unknown = true;
-                let blocked = &mut plan.audit.blocked;
-                blocked.insert("git hooks".into(), "external path".into());
-            } else if dir.is_dir() {
-                for item in fs::read_dir(dir)? {
-                    let p = item?.path();
-                    if p.extension().is_none() {
-                        sources.push(p);
-                    }
-                }
-            }
-        }
-        for path in sources {
-            let key = relative(root, &path)?;
-            if let Err(e) = usage.inspect(&key, &path, plan) {
-                usage.unknown |= key != LEDGER;
-                plan.audit.blocked.insert(key, e.to_string());
-            }
-        }
-        Ok(usage)
-    }
-
-    fn legacy(&self, plan: &mut Plan) -> Result<()> {
+    fn legacy(&self, plan: &mut Plan, prior: Option<&Audit>) -> Result<()> {
         let root = &self.root;
         let mode = match (self.args.user, self.args.factory) {
             (true, _) => Mode::ProfileLegacy,
@@ -568,33 +402,22 @@ impl Install {
             _ => Mode::ProjectLegacy,
         };
         let in_scope = |a: &Asset| a.mode == mode || (!self.args.user && a.mode == Mode::Retire);
-        let mut usage = self.references(plan)?;
-        let mut candidates = self.assets.values().filter(|a| in_scope(a));
-        if candidates.any(|a| root.join(&a.target).exists()) {
-            usage.task_error = usage.external().err().map(|e| e.to_string());
-            usage.old_call = self.args.user && root.join(ATTEMPT).exists();
-        }
         let mut dirs = BTreeSet::new();
         for (id, a) in &self.assets {
             if !in_scope(a) || a.pair.as_ref().is_some_and(|p| p < id) {
                 continue;
             }
             let target = &a.target;
-            if usage.disabled.contains(&root.join(target).join("SKILL.md")) {
-                let entry = format!("config.toml#{target}");
-                plan.audit.kept.insert(entry, "disabled skill entry".into());
-            }
             let mut files = Files::new();
             let mut group = std::iter::once(a).chain(a.pair.iter().map(|p| &self.assets[p]));
             let check = group.try_fold(true, |ok, m| -> Result<bool> {
-                let trusted = usage.inventory(root, m, &mut files, &plan.audit)?;
+                let trusted = m.inventory(root, &mut files)?;
                 Ok(ok && trusted)
             });
             let trusted = match check {
                 Ok(v) => v,
                 Err(e) => {
-                    let issue = plan.audit.blocked.entry(target.clone());
-                    issue.or_insert_with(|| e.to_string());
+                    plan.audit.blocked.insert(target.clone(), e.to_string());
                     continue;
                 }
             };
@@ -611,9 +434,13 @@ impl Install {
             }
             for (name, (bytes, hash)) in files {
                 plan.record(id, &name, &Some(hash), &None)?;
-                if !trusted {
+                // Partial retirement can reveal the original tree. Do not expand this transaction.
+                let deferred = prior.is_some_and(|old| {
+                    old.review.contains_key(&name) || self.args.run.preserve.contains(&name)
+                });
+                if !trusted || deferred {
                     let reason = if a.pair.is_some() {
-                        "paired files"
+                        "unverified, modified or incomplete pair"
                     } else {
                         "unverified or edited"
                     };
@@ -875,7 +702,7 @@ impl Plan {
         let prefix = if setup.args.user { "" } else { ".runtime/" };
         let location = safe(root, format!("{prefix}bridgeforge/install"))?;
         let _lock = lock(&location.join("install.lock"))?;
-        let unchanged = || -> Result<bool> { Ok(setup.plan()?.digest(setup)? == hash) };
+        let unchanged = || -> Result<bool> { Ok(setup.plan(None)?.digest(setup)? == hash) };
         ensure!(unchanged()?, "plan changed before backup");
         let mut tmp = tempfile::Builder::new();
         let backup = tmp.prefix("backup-").tempdir_in(&location)?.keep();
@@ -906,7 +733,7 @@ impl Plan {
                 fs::remove_dir(path).with_context(|| path.display().to_string())?;
                 pruned.push(path);
             }
-            let check = setup.plan()?;
+            let check = setup.plan(Some(&self.audit))?;
             let audit = &mut self.audit;
             for key in check.audit.blocked.keys() {
                 ensure!(audit.blocked.contains_key(key), "new block: {key}");
@@ -940,7 +767,7 @@ impl Plan {
 }
 
 fn execute(setup: &Install) -> Result<Value> {
-    let mut plan = setup.plan()?;
+    let mut plan = setup.plan(None)?;
     let hash = plan.digest(setup)?;
     let run = &setup.args.run;
     plan.audit.decide(run)?;
@@ -953,7 +780,15 @@ fn execute(setup: &Install) -> Result<Value> {
             (None, _) => "create",
             _ => "replace",
         };
-        items.push(json!({"path":path,"action":action}));
+        let mut item = json!({"path":path,"action":action});
+        if c.after.is_none() {
+            item["reason"] = if run.retire.contains(&path) {
+                json!("approved")
+            } else {
+                json!("obsolete")
+            };
+        }
+        items.push(item);
     }
     let (status, backup) = match &run.apply {
         _ if !plan.gaps.is_empty() => ("blocked", None),

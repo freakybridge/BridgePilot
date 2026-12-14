@@ -596,7 +596,7 @@ fn sync(home: &Path, dir: &Path, grant: &Grant, action: &Action) -> Result<Value
 fn check_task(name: &str, exe: &str) -> Result<()> {
     let mut values = BTreeMap::new();
     let required = ["Command", "Arguments", "Interval", "LogonType", "RunLevel"];
-    for (key, value) in bridge_utility::task_fields(&["/TN", name])? {
+    for (key, value) in bridge_utility::task_fields(name)? {
         ensure!(key != "Enabled" || value != "false", "task disabled");
         if required.contains(&key.as_str()) {
             let prior = values.insert(key, value);

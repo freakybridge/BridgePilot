@@ -4,7 +4,7 @@
 
 | 源文件 | 程序或库 | 职责 |
 |---|---|---|
-| [source/utility.rs](../../../source/utility.rs) | `bridge-utility` | 路径及链接核对、SHA-256、构建身份、锁、原子替换与回滚、子进程树和超时、退役决定与状态、进程和任务查询 |
+| [source/utility.rs](../../../source/utility.rs) | `bridge-utility` | 路径及链接核对、SHA-256、构建身份、锁、原子替换与回滚、子进程树和超时、退役决定与状态、普通清理的进程查询、Memory 指定任务校验 |
 | [pilot/dispatch.rs](../../../source/pilot/dispatch.rs) | `bridgepilot-maintenance` | `targets` 核对原生候选根、接入证据与推送目标，`install` 维护两个私有 Skill，处理旧锁及用户选择退役的旧清单 |
 | [forge/installer/install.rs](../../../source/forge/installer/install.rs) | `install` | 依据 [assets.toml](../../../source/forge/installer/assets.toml) 在工厂、项目或用户级预览、安装、升级并处理历史资产 |
 | [tools/guard_writes.rs](../../../source/forge/tools/guard_writes.rs) | `guard_writes` | 两个项目级 Hook，暂存与待推历史的同源敏感检查 |
@@ -14,7 +14,7 @@
 ## 调用关系
 
 1. 主对话逐根传入 Codex 本机项目和对应标签，`targets` 不读取个人地址清单。BP 和 BF 复用 `bridge-utility` 的公共区边界识别，并以同一模板与资产清单核对公共区。仅 `matched` 项可进入后续步骤。批次指纹绑定规范候选、标签、范围、Git 身份和接入判定，执行前必须刷新复核。详见[原生项目发现](../../../INSTALL.md#原生项目发现)。
-2. [批量升级](../../../source/pilot/skills/bridgepilot-update/SKILL.md)核实官方来源并先更新本机 BP 私有入口，再发现项目。使用同一批 BF 成品，先维护一次用户级工具，再逐仓安装。指定项目也包含本机阶段。各安装程序检查归属与引用、处理退役，分别输出安装与清理状态。Agent 传达当次决定并汇报结果，详见[历史资产处理](../../../INSTALL.md#历史资产处理)。预览不拉取、构建或写入。
+2. [批量升级](../../../source/pilot/skills/bridgepilot-update/SKILL.md)核实官方来源并先更新本机 BP 私有入口，再发现项目。使用同一批 BF 成品，先维护一次用户级工具，再逐仓安装。指定项目也包含本机阶段。各安装程序按清单处理退役，分别输出安装与清理状态。BF 用明确路径和可信历史摘要识别原版，不再分析旧文件间的调用关系。Agent 传达当次决定并汇报结果，详见[历史资产处理](../../../INSTALL.md#历史资产处理)。预览不拉取、构建或写入。
 3. [批量发布](../../../source/pilot/skills/bridgepilot-release/SKILL.md)未指定目标时先列出候选并确认范围。逐仓读取项目规则、原生版本和实际安装的 [git-sync](../../../source/forge/templates/skills/git-sync/SKILL.md)。Git、项目构建工具和托管平台完成发布。单个仓库失败保留现场，其余独立项目可继续。
 4. 日常开发、普通同步、清理及 Memory 共享可独立使用 BF。项目内不安装 BP 私有 Skill 或公共 Rust 源码树。
 

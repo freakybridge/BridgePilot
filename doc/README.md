@@ -4,6 +4,8 @@ delivery_layout: flat
 
 # BridgePilot Documents
 
+- [BridgePilot V4 · 按历史原版清单退役](1_delivery/upgrade-cleanup/requirements_2026-12-14_asset-retirement-v4.md)（TODO-062，3,323 行，隔离测试及工厂镜像检查通过，真实环境待验证）。
+
 - [BridgePilot V3 · CLI 负责历史资产清理](1_delivery/upgrade-cleanup/requirements_2026-12-14_cli-cleanup-v3.md)（TODO-061，3,496 行，隔离验证和工厂镜像检查通过，个人环境与真实下游待验证）。
 
 - [BridgePilot 升级改造 V2 · Codex 原生项目发现与选择](1_delivery/bridgepilot-update/requirements_2026-12-14_native-project-discovery.md)（TODO-060，已取消个人清单依赖，本地隔离验证通过，真实环境待验证）。
