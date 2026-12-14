@@ -1,8 +1,10 @@
 //! Shared filesystem and process operations. Callers own scope, policy and recovery copies.
 use anyhow::{Context, Result, bail, ensure};
 use atomicwrites::{AllowOverwrite, AtomicFile, DisallowOverwrite};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{self, ErrorKind, Read, Write},
     os::windows::{
@@ -15,8 +17,134 @@ use std::{
     thread,
     time::Duration,
 };
-
 use windows_sys::Win32::Storage::FileSystem::*;
+
+pub fn task_command() -> Result<Command> {
+    let root = PathBuf::from(std::env::var_os("SystemRoot").context("SystemRoot")?);
+    Ok(Command::new(root.join("System32/schtasks.exe")))
+}
+
+pub fn task_fields(query: &[&str]) -> Result<Vec<(String, String)>> {
+    use xml::reader::{EventReader, XmlEvent};
+    let mut cmd = task_command()?;
+    let bytes = checked(cmd.arg("/Query").args(query).arg("/XML"), &[], 20)?;
+    let mut fields = Vec::new();
+    let mut key = String::new();
+    // /query /xml wraps separately declared task documents in <Tasks>.
+    let xml = if query.is_empty() {
+        let text = String::from_utf8_lossy(&bytes);
+        ensure!(text.trim_start().starts_with("<Tasks>"), "invalid tasks");
+        let declarations = regex::Regex::new(r"<\?xml\s[^>]*\?>")?;
+        let document = declarations.replace_all(&text, "");
+        document.into_owned().into_bytes()
+    } else {
+        bytes
+    };
+    for event in EventReader::new(xml.as_slice()) {
+        match event? {
+            XmlEvent::StartElement { name, .. } => key = name.local_name,
+            XmlEvent::EndElement { .. } => key.clear(),
+            XmlEvent::Characters(v) | XmlEvent::CData(v) => fields.push((key.clone(), v)),
+            _ => (),
+        }
+    }
+    ensure!(!fields.is_empty(), "empty task query");
+    Ok(fields)
+}
+
+#[derive(clap::Args)]
+pub struct Run {
+    #[arg(long, conflicts_with_all=["dry_run","apply","retire","preserve"])]
+    pub check: bool,
+    #[arg(long, conflicts_with = "apply")]
+    pub dry_run: bool,
+    #[arg(long)]
+    pub apply: Option<String>,
+    #[arg(long)]
+    pub retire: Vec<String>,
+    #[arg(long)]
+    pub preserve: Vec<String>,
+}
+
+pub fn report(result: Result<Value>, check: bool) -> Result<()> {
+    let failed = json!({"status":"failed","install_status":"failed","cleanup_status":"failed"});
+    let out = result.inspect_err(|_| println!("{failed}"))?;
+    println!("{out}");
+    ensure!(out["status"] != "blocked", "unrecognized files preserved");
+    ensure!(!check || out["status"] == "current", "not current");
+    Ok(())
+}
+
+#[derive(Default, serde::Serialize)]
+pub struct Audit {
+    pub kept: BTreeMap<String, String>,
+    pub blocked: BTreeMap<String, String>,
+    pub review: BTreeMap<String, String>,
+}
+
+impl Audit {
+    pub fn decide(&mut self, run: &Run) -> Result<()> {
+        for key in run.retire.iter().chain(&run.preserve) {
+            self.review
+                .remove(key)
+                .with_context(|| format!("invalid or duplicate choice: {key}"))?;
+        }
+        for key in &run.preserve {
+            self.kept.insert(key.clone(), "user".into());
+        }
+        Ok(())
+    }
+    pub fn result(&self, mut out: Value, run: &Run, changes: &[Change], empty: bool) -> Value {
+        let status = &out["status"];
+        let mut writes = changes.iter().filter(|c| c.after.is_some());
+        let replace = writes.clone().any(|c| c.before.is_some());
+        let retired = empty || changes.iter().any(|c| c.after.is_none());
+        let install = match status.as_str() {
+            Some("blocked") => "blocked",
+            _ if writes.next().is_none() => "current",
+            Some("planned") => "update_required",
+            _ if replace => "updated",
+            _ => "installed",
+        };
+        let pending = !self.review.is_empty() || !self.blocked.is_empty() || status == "blocked";
+        let cleanup = if pending || (retired && status == "planned") {
+            "pending"
+        } else if retired || !run.preserve.is_empty() {
+            "completed"
+        } else {
+            "clean"
+        };
+        out["install_status"] = json!(install);
+        out["cleanup_status"] = json!(cleanup);
+        out["approved"] = json!(run.retire);
+        out["kept"] = json!(self.kept);
+        out["review"] = json!(self.review);
+        out["blocked"] = json!(self.blocked);
+        out
+    }
+}
+
+pub fn processes() -> sysinfo::System {
+    use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
+    let always = UpdateKind::Always;
+    let info = ProcessRefreshKind::nothing()
+        .with_exe(always)
+        .with_cmd(always);
+    System::new_with_specifics(RefreshKind::nothing().with_processes(info))
+}
+
+pub fn dispose(file: &File, extra: u32) -> Result<()> {
+    let info = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_FLAG_DELETE
+            | FILE_DISPOSITION_FLAG_FORCE_IMAGE_SECTION_CHECK
+            | extra,
+    };
+    let data = std::ptr::from_ref(&info).cast();
+    let size = size_of_val(&info) as u32;
+    let handle = file.as_raw_handle();
+    win32(unsafe { SetFileInformationByHandle(handle, FileDispositionInfoEx, data, size) })?;
+    Ok(())
+}
 
 pub fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -32,10 +160,8 @@ pub const MARKERS: [&str; 4] = [
 pub fn public_block(text: &str) -> Result<&str> {
     let markers = regex::Regex::new(&MARKERS.join("|"))?;
     let tags: Vec<_> = markers.find_iter(text).take(5).collect();
-    ensure!(
-        tags.iter().map(|m| m.as_str()).eq(MARKERS),
-        "missing, duplicate or misplaced AGENTS marker"
-    );
+    let valid = tags.iter().map(|m| m.as_str()).eq(MARKERS);
+    ensure!(valid, "missing, duplicate or misplaced AGENTS marker");
     Ok(&text[tags[0].start()..tags[1].end()])
 }
 
@@ -44,11 +170,8 @@ pub fn linked(m: &fs::Metadata) -> bool {
 }
 
 pub fn check_path(path: &Path) -> Result<()> {
-    ensure!(
-        !path.components().any(|c| c == Component::ParentDir),
-        "parent traversal: {}",
-        path.display()
-    );
+    let traversal = path.components().any(|c| c == Component::ParentDir);
+    ensure!(!traversal, "parent traversal: {}", path.display());
     for p in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
         match fs::symlink_metadata(p) {
             Ok(m) => ensure!(!linked(&m), "linked path: {}", p.display()),
@@ -120,10 +243,33 @@ pub fn open_entry(path: &Path, access: u32, sharing: u32) -> io::Result<File> {
         .open(path)
 }
 
+pub fn metadata_handle(path: &Path) -> io::Result<File> {
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    open_entry(path, FILE_READ_ATTRIBUTES, share)
+}
+
 pub fn file_info(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     win32(unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) })?;
     Ok(info)
+}
+
+pub fn identity(f: &File) -> io::Result<(u32, u64)> {
+    let info = file_info(f)?;
+    let index = u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow);
+    Ok((info.dwVolumeSerialNumber, index))
+}
+
+pub fn retirement_file(path: &Path) -> Result<File> {
+    check_path(path)?;
+    let mode = windows_sys::Win32::Foundation::GENERIC_READ | DELETE;
+    let handle = open_entry(path, mode, 0)
+        .with_context(|| format!("busy or changed: {}", path.display()))?;
+    let meta = handle.metadata()?;
+    ensure!(!linked(&meta) && meta.is_file(), "not a regular file");
+    let links = file_info(&handle)?.nNumberOfLinks;
+    ensure!(links == 1, "multiple hard links");
+    Ok(handle)
 }
 
 pub fn single_file(path: &Path) -> Result<File> {
@@ -144,11 +290,8 @@ pub fn read(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
 
 pub fn read_file(path: &Path, file: File, limit: u64) -> Result<Vec<u8>> {
     let meta = file.metadata()?;
-    ensure!(
-        meta.is_file() && meta.len() <= limit,
-        "invalid file: {}",
-        path.display()
-    );
+    let valid = meta.is_file() && meta.len() <= limit;
+    ensure!(valid, "invalid file: {}", path.display());
     let bytes = read_limited(file, limit)?;
     check_path(path)?;
     Ok(bytes)
@@ -228,35 +371,11 @@ impl Change {
                 .map_err(|e| anyhow::anyhow!("{}: {e}", self.path.display()))?;
         } else {
             // Verify and retire the same file. An open consumer must not lose its current lock.
-            check_path(&self.path)?;
-            let mut handle = open_entry(
-                &self.path,
-                windows_sys::Win32::Foundation::GENERIC_READ | DELETE,
-                0,
-            )
-            .with_context(|| format!("busy or changed: {}", self.path.display()))?;
+            let mut handle = retirement_file(&self.path)?;
             let data = from.as_deref().context("missing prior content")?;
-            let meta = handle.metadata()?;
-            ensure!(
-                !linked(&meta)
-                    && meta.is_file()
-                    && file_info(&handle)?.nNumberOfLinks == 1
-                    && read_limited(&mut handle, data.len() as u64)? == data,
-                "retirement input changed: {}",
-                self.path.display()
-            );
-            let info = FILE_DISPOSITION_INFO_EX {
-                Flags: FILE_DISPOSITION_FLAG_DELETE
-                    | FILE_DISPOSITION_FLAG_FORCE_IMAGE_SECTION_CHECK,
-            };
-            win32(unsafe {
-                SetFileInformationByHandle(
-                    handle.as_raw_handle(),
-                    FileDispositionInfoEx,
-                    (&info as *const FILE_DISPOSITION_INFO_EX).cast(),
-                    size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
-                )
-            })?;
+            let current = read_limited(&mut handle, data.len() as u64)?;
+            ensure!(current == data, "changed {}", self.path.display());
+            dispose(&handle, 0)?;
         }
         Ok(())
     }
@@ -360,9 +479,8 @@ pub fn run(command: &mut Command, input: &[u8], seconds: u64) -> Result<Output> 
 
 pub fn read_limited(stream: impl Read, limit: u64) -> Result<Vec<u8>> {
     let mut data = Vec::new();
-    stream
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut data)?;
+    let bound = limit.saturating_add(1);
+    stream.take(bound).read_to_end(&mut data)?;
     ensure!(data.len() as u64 <= limit, "input exceeds limit");
     Ok(data)
 }
@@ -390,10 +508,7 @@ pub fn git(root: &Path) -> Result<Command> {
         "GIT_OBJECT_DIRECTORY",
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     ] {
-        ensure!(
-            std::env::var_os(key).is_none(),
-            "unexpected Git override: {key}"
-        );
+        ensure!(std::env::var_os(key).is_none(), "Git override: {key}");
     }
     let mut cmd = Command::new("git");
     cmd.current_dir(root)

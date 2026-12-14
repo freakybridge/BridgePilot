@@ -12,7 +12,7 @@ argument: 可选 --dry-run，可重复 --project <项目名、绝对路径或完
 ## 自身优先
 
 1. 先核对专用检出（默认 `~/.bridgepilot-source`）的真实根、唯一官方 origin `https://github.com/freakybridge/BridgePilot.git` 和干净 main，读取该根 INSTALL.md。不得猜用当前业务仓库，不要求旧版 `targets` 或个人清单先通过。
-2. 正常升级只从该 origin 获取 main，安全快进至固定的 `HEAD = origin/main`。按安装说明锁定构建 BP，执行 `bridgepilot-maintenance.exe install --dry-run`，核实变更、旧锁及提示。有变化时执行 `install --apply <fingerprint>`，随后 `install --check`。旧清单若存在只报告路径，按 INSTALL 的“旧版首次切换”处理。重读新版 Skill，从原生发现阶段接续原始请求，不重复自更新。来源、安装或检查失败停止依赖它的写入，不 reset、不 stash。
+2. 正常升级只从该 origin 获取 main，安全快进至固定的 `HEAD = origin/main`。按安装说明锁定构建 BP，执行 `bridgepilot-maintenance.exe install --dry-run`，按下文“历史资产处理”传达决定并复查预览，再执行 `install --apply <fingerprint>` 和 `install --check`。旧清单只报告路径，退役由 BP 安装命令执行，不读取或手工移除。重读新版 Skill，从原生发现阶段接续原始请求，不重复自更新。来源、安装或检查失败停止依赖它的写入，不 reset、不 stash。
 3. `--dry-run` 全程只读，跳过获取、快进、构建、安装和退役。只用已就绪的本地版本，执行 BP 安装预览、原生发现及下列 BF 预览，不联网、不建锁、不落报告。注明本地提交及未核实的远端，缺工具时列出未检查范围。
 
 ## 原生发现
@@ -26,19 +26,20 @@ argument: 可选 --dry-run，可重复 --project <项目名、绝对路径或完
 旧版自更新后须先完成上述原生发现。指定单仓、版本一致或下游安装完整时也要执行本节，不放进逐仓循环。
 
 7. 核对真实 `CODEX_HOME` 和当前用户，执行 `install.exe --user --dry-run`。按下节处理旧资产、预览指纹与备份。工具缺失自动补齐，已识别的旧版更新。报告个人偏好差异，不传 `--replace-preferences`，不编辑个人配置。
-8. 正常升级有变化才执行 `install.exe --user --apply <fingerprint>`，随后执行 `install.exe --user --check`。核对同批构建来源、`bridgeforge/bin/sync_memory.exe` 实际 SHA-256 和 `tools.sha256`。仅对验证通过的已安装程序运行 `status`（Windows 使用管道等待退出），只报告是否启用。不得调用 enable、run、schedule，不迁移旧授权、上传、改远端或改计划任务。
+8. 正常升级有变更或本次选择时执行 `install.exe --user --apply <fingerprint>`，随后执行 `install.exe --user --check`。核对同批构建来源、`bridgeforge/bin/sync_memory.exe` 实际 SHA-256 和 `tools.sha256`。仅对验证通过的已安装程序运行 `status`（Windows 使用管道等待退出），只报告是否启用。不得调用 enable、run、schedule，不迁移旧授权、上传、改远端或改计划任务。
 9. 旧 Hook、进程、任务仍在使用时保留受影响项并报告。未验证的状态不作推断。个人环境受阻时，保留现场，仅继续不依赖该缺口的项目。
 
-## 每个 BF 目标的历史资产处理
+## 历史资产处理
 
-按专用源码根 INSTALL.md 的“历史资产处理”执行。核对实际调用方、旧会话和运行中任务，核实没有外部依赖后才带 `--references-reviewed` 重新预览。自动退役前检查来源及完整清单。保护原生 Memory、认证、插件、业务数据和自定义 Hook。不要调用普通 cleanup。
+BP 自身、BF 用户级和每个 BF 项目分别调用各自的 CLI。由 CLI 核实归属、引用、占用和退役条件。只读请求只展示结果。不要手工扫描或删除旧文件，不调用普通 cleanup，不传人工放行参数。
 
-- 合并同一实际目标的重复提示。按编号列出目标、路径、原因、影响。待决定项只问“退役 / 保留”，可分组。未答和保留均不移除。已决定的同一项本批不重复询问，下次升级重新询问，不保存决定。
-- 只将用户明确选择且安全可处理的文件按原相对路径逐个传 `--retire`。复核新预览与原 `evidence`、变更集合和配对关系，不一致时重新判断。应用沿用最后一次预览的完整参数与指纹，检查时去掉已消费的 `--retire`。保护项或调用冲突不能强删。保留项仍在 `.runtime/` 时说明日常清理可能移除。
+- 只询问 `review` 中的项。BP 返回相对路径列表，BF 返回相对路径和原因。按目标合并重复项和配对文件，说明影响，仅问“退役 / 保留”。未答保留并报告待处理。同批已答的不重问，下次升级重新询问。原地保留在 `.runtime/` 下的产物仍可能被日常清理。
+- 将本次答案逐项原样传为 `--retire <相对路径>` 或 `--preserve <相对路径>`。重新预览，BF 的 `evidence` 变化或出现新问题时放弃旧选择。用同样参数和最新指纹应用，`--check` 去掉选择。只读复查重新列出的本批保留项按应用结果汇报。
+- 分开报告 `install_status` 和 `cleanup_status`。列出自动退役、已批准退役、`kept`、未答 `review`、`blocked` 及原因。阻塞项不提供强删选项。安装为 `current` 仍可能有清理待办，`pending`、失败、复查出现新项均不得报全部完成。
 
 ## 逐项目升级
 
 10. 每个项目执行前按第 6 步复查，核实此仓项目指令和可写范围。仅处理两次都为 `matched`、仓库及路径相同的项目。检查固定源码提交、目标 Git 根、推送端点及并发修改，读取该项目的 AGENTS、INSTALL 和本机现状。
-11. 从 BP 源码根运行 `.build/bridgeforge/cargo/release/install.exe --project <目标根> --dry-run`，按上节检查。禁止对工厂运行下游升级。保护项目专区、私有 Skill、业务 Hook、业务改动、文档和原生 Memory。
-12. 正常升级无缺口时，复查身份、来源和范围，以同一入口执行 `--apply <fingerprint>`。随后使用 `--check` 核对工具、备份、旧调用、项目原生发布依据和私有内容。不修改发布规则，不手工覆盖。
+11. 从 BP 源码根运行 `.build/bridgeforge/cargo/release/install.exe --project <目标根> --dry-run`，按上节处理返回结果。禁止对工厂运行下游升级。保护项目专区、私有 Skill、业务 Hook、业务改动、文档和原生 Memory。
+12. 正常升级无缺口时，复查身份、来源和范围，以同一入口执行 `--apply <fingerprint>`。随后使用 `--check` 核对受管文件，报告 CLI 返回的备份和旧调用问题。不修改发布规则，不手工覆盖。
 13. 单项失败保留现场，继续独立项目。分别汇报 BP、BF 用户级和逐仓的版本、安装变更、工具路径、校验、偏好差异、同步状态、自动与人工退役、保留及原因、未决、受阻、备份和恢复结果。旧入口仍写回或有未核实项时不能报告全部成功。升级不触发发布。

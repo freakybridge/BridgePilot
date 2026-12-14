@@ -13,7 +13,7 @@ use std::{
     env, fs,
     io::{BufRead, Write},
     path::{Path, PathBuf},
-    process::{Command, ExitCode},
+    process::Command,
     time::{Instant, UNIX_EPOCH},
 };
 
@@ -128,10 +128,8 @@ fn shared(name: &str) -> Result<bool> {
     });
     for part in path.split('/') {
         let stem = part.split('.').next().unwrap();
-        ensure!(
-            valid_filename(part) && !RESERVED.is_match(stem),
-            "unsafe memory path"
-        );
+        let safe = valid_filename(part) && !RESERVED.is_match(stem);
+        ensure!(safe, "unsafe memory path");
         if excluded.contains(&part) {
             return Ok(false);
         }
@@ -271,10 +269,8 @@ impl Remote<'_> {
     }
 
     fn head(&self) -> Result<Option<String>> {
-        ensure!(
-            verify_repo(&self.grant.owner)? == self.grant.repo_id,
-            "repository identity changed"
-        );
+        let repo = verify_repo(&self.grant.owner)?;
+        ensure!(repo == self.grant.repo_id, "repository identity changed");
         let fetch = self.line(&["remote", "get-url", "--all", "origin"], &[])?;
         let push = self.line(&["remote", "get-url", "--push", "--all", "origin"], &[])?;
         let valid = fetch == url(&self.grant.owner) && push == fetch;
@@ -297,42 +293,30 @@ impl Remote<'_> {
             self.command(&["remote", "add", "origin", &url(&self.grant.owner)], &[])?;
         }
         for item in walkdir::WalkDir::new(&self.cache) {
-            ensure!(
-                !linked(&fs::symlink_metadata(item?.path())?),
-                "link in cache"
-            );
+            let meta = fs::symlink_metadata(item?.path())?;
+            ensure!(!linked(&meta), "link in cache");
         }
-        let query = [
-            "config",
-            "--local",
-            "--no-includes",
-            "--name-only",
-            "--list",
-        ];
+        let query = ["config", "--local", "--no-includes", "--name-only", "-l"];
         let allowed = regex::RegexSet::new([
             r"^core\.(repositoryformatversion|filemode|bare|ignorecase|symlinks|logallrefupdates)$",
             r"^remote\.origin\.(url|fetch)$",
         ])?;
         let keys = self.line(&query, &[])?;
-        ensure!(
-            keys.lines().all(|k| allowed.is_match(k)),
-            "unexpected memory cache configuration"
-        );
+        let valid = keys.lines().all(|k| allowed.is_match(k));
+        ensure!(valid, "unexpected memory cache configuration");
         let Some(head) = self.head()? else {
             return Ok(None);
         };
-        let args = [
+        let fetch = [
             "fetch",
             "--no-tags",
             "--no-recurse-submodules",
             "origin",
             BRANCH,
         ];
-        self.command(&args, &[])?;
-        ensure!(
-            self.line(&["rev-parse", "FETCH_HEAD"], &[])? == head,
-            "remote moved during fetch"
-        );
+        self.command(&fetch, &[])?;
+        let fetched = self.line(&["rev-parse", "FETCH_HEAD"], &[])?;
+        ensure!(fetched == head, "remote moved during fetch");
         Ok(Some(head))
     }
 
@@ -609,23 +593,14 @@ fn sync(home: &Path, dir: &Path, grant: &Grant, action: &Action) -> Result<Value
     )
 }
 
-fn check_task(xml: &[u8], exe: &str) -> Result<()> {
-    use xml::reader::{EventReader, XmlEvent};
-    let mut key = String::new();
+fn check_task(name: &str, exe: &str) -> Result<()> {
     let mut values = BTreeMap::new();
-    for event in EventReader::new(xml) {
-        match event? {
-            XmlEvent::StartElement { name, .. } => key = name.local_name,
-            XmlEvent::EndElement { .. } => key.clear(),
-            XmlEvent::Characters(value) => match key.as_str() {
-                "Command" | "Arguments" | "Interval" | "LogonType" | "RunLevel" => {
-                    let prior = values.insert(key.clone(), value);
-                    ensure!(prior.is_none(), "duplicate task field");
-                }
-                "Enabled" if value == "false" => bail!("task disabled"),
-                _ => (),
-            },
-            _ => (),
+    let required = ["Command", "Arguments", "Interval", "LogonType", "RunLevel"];
+    for (key, value) in bridge_utility::task_fields(&["/TN", name])? {
+        ensure!(key != "Enabled" || value != "false", "task disabled");
+        if required.contains(&key.as_str()) {
+            let prior = values.insert(key, value);
+            ensure!(prior.is_none(), "duplicate task field");
         }
     }
     let get = |k: &str| values.get(k).map_or("", String::as_str);
@@ -642,18 +617,14 @@ fn schedule(device: &str) -> Result<Value> {
     let name = format!("BridgeForge-Memory-{device}");
     let path = exe.to_str().context("executable path")?;
     let path = path.trim_start_matches(r"\\?\");
-    let task = PathBuf::from(env::var_os("SystemRoot").context("SystemRoot")?)
-        .join("System32/schtasks.exe");
     let command = format!("\"{path}\" scheduled");
     ensure!(!command.contains(['%', '\n', '\r']), "invalid task path");
-    let mut create = Command::new(&task);
+    let mut create = bridge_utility::task_command()?;
     create.args([
         "/Create", "/SC", "MINUTE", "/MO", "15", "/IT", "/RL", "LIMITED",
     ]);
     checked(create.args(["/TN", &name, "/TR", &command]), &[], 30)?;
-    let mut query = Command::new(&task);
-    let xml = checked(query.args(["/Query", "/TN", &name, "/XML"]), &[], 15)?;
-    check_task(&xml, path)?;
+    check_task(&name, path)?;
     Ok(json!({"status":"registered","task":name}))
 }
 
@@ -665,9 +636,10 @@ fn execute(action: Action) -> Result<Value> {
         directory(&codex_home()?, false)?
     };
     let binding = sha256(&to_vec(&(&home, env::var("COMPUTERNAME")?))?);
-    let installed = safe(&home, "bridgeforge/bin/sync_memory.exe")?.canonicalize()?;
-    let path = exe.canonicalize()?;
-    ensure!(installed == path, "use the installed profile binary");
+    let installed = safe(&home, "bridgeforge/bin/sync_memory.exe")?;
+    let actual = exe.canonicalize()?;
+    let authorized = installed.canonicalize()? == actual;
+    ensure!(authorized, "use the installed profile binary");
     let dir = safe(&home, "bridgeforge/memory")?;
     let config = safe(&dir, "authorization.json")?;
     let health = safe(&dir, "status.json")?;
@@ -715,11 +687,9 @@ fn execute(action: Action) -> Result<Value> {
         save(&config, &grant)?;
         return Ok(json!({"status":"disabled"}));
     }
-    let valid = grant.version == 2
-        && grant.enabled
-        && grant.binding == binding
-        && git_label(&grant.device, 39);
-    ensure!(valid, "Memory sharing disabled or invalid");
+    let valid = grant.version == 2 && grant.enabled && grant.binding == binding;
+    let device_ok = git_label(&grant.device, 39);
+    ensure!(valid && device_ok, "Memory sharing disabled or invalid");
     let result = (|| {
         let hooks = read(&safe(&home, "hooks.json")?, LIMIT)?.unwrap_or_default();
         let hooks = String::from_utf8(hooks)?.to_lowercase();
@@ -743,17 +713,10 @@ fn execute(action: Action) -> Result<Value> {
     result
 }
 
-fn main() -> ExitCode {
+fn main() -> Result<()> {
     let code = include_bytes!("sync_memory.rs");
     exit_on_identity(include_bytes!("../Cargo.toml"), code);
-    match execute(Action::parse()) {
-        Ok(value) => {
-            println!("{value}");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("BridgeForge: {e:#}");
-            ExitCode::FAILURE
-        }
-    }
+    let value = execute(Action::parse()).context("BridgeForge")?;
+    println!("{value}");
+    Ok(())
 }

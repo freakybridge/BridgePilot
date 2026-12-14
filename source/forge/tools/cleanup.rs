@@ -1,8 +1,8 @@
 //! Windows cleanup by verified handles. Never follow a reparse point or change an ACL.
 use anyhow::{Context, Result, ensure};
 use bridge_utility::{
-    check_path, checkout, directory, exit_on_identity, file_info, linked, open_entry, read, safe,
-    sha256, win32,
+    check_path, checkout, directory, exit_on_identity, identity, linked, metadata_handle,
+    open_entry, read, safe, sha256, win32,
 };
 use clap::Parser;
 use serde::Serialize;
@@ -16,7 +16,6 @@ use std::{
     os::windows::{fs::MetadataExt, io::AsRawHandle},
     path::{Path, PathBuf},
 };
-use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
 use windows_sys::Win32::{
     Foundation::GENERIC_READ,
     Storage::FileSystem::*,
@@ -57,17 +56,6 @@ struct Entry {
     junction: Option<(String, String)>,
 }
 
-fn metadata_handle(path: &Path) -> io::Result<File> {
-    let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-    open_entry(path, FILE_READ_ATTRIBUTES, share)
-}
-
-fn identity(f: &File) -> io::Result<Id> {
-    let info = file_info(f)?;
-    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-    Ok((info.dwVolumeSerialNumber, index))
-}
-
 fn junction(file: &File) -> Result<(String, String)> {
     let mut data = vec![0u8; 16 * 1024];
     let mut size = 0;
@@ -86,10 +74,7 @@ fn junction(file: &File) -> Result<(String, String)> {
     data.truncate(size as usize);
     ensure!(data.len() >= 16, "truncated reparse data");
     let tag = u32::from_le_bytes(data[..4].try_into()?);
-    ensure!(
-        tag == IO_REPARSE_TAG_MOUNT_POINT,
-        "unsupported reparse type"
-    );
+    ensure!(tag == IO_REPARSE_TAG_MOUNT_POINT, "not a junction");
     let word = |n: usize| u16::from_le_bytes([data[n], data[n + 1]]) as usize;
     let start = 16 + word(8);
     let end = start + word(10);
@@ -105,10 +90,8 @@ fn junction(file: &File) -> Result<(String, String)> {
         .strip_prefix(r"\??\")
         .context("non-local reparse point")?;
     let bytes = local.as_bytes();
-    ensure!(
-        bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1..3] == *b":\\",
-        "volume mount or non-local target"
-    );
+    let drive = bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1..3] == *b":\\";
+    ensure!(drive, "volume mount or non-local target");
     Ok((local.to_string(), sha256(&data)))
 }
 
@@ -160,20 +143,9 @@ impl Entry {
             ensure!(current == *self, "file or junction changed");
         }
         // Delete this name only. Surviving hard links keep their original attributes.
-        let info = FILE_DISPOSITION_INFO_EX {
-            Flags: FILE_DISPOSITION_FLAG_DELETE
-                | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
-                | FILE_DISPOSITION_FLAG_FORCE_IMAGE_SECTION_CHECK
-                | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
-        };
-        win32(unsafe {
-            SetFileInformationByHandle(
-                file.as_raw_handle(),
-                FileDispositionInfoEx,
-                (&info as *const FILE_DISPOSITION_INFO_EX).cast(),
-                size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
-            )
-        })?;
+        let flags =
+            FILE_DISPOSITION_FLAG_POSIX_SEMANTICS | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
+        bridge_utility::dispose(&file, flags)?;
         drop(file);
         let remaining = fs::symlink_metadata(&self.path);
         let gone = remaining.is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
@@ -249,10 +221,7 @@ fn collect(args: &Args, root: &Path) -> Result<Plan> {
     let build = root.join(".build");
     let runtime = root.join(".runtime");
     for item in &args.keep {
-        ensure!(
-            item.starts_with(".build"),
-            "only exact .build paths may be kept"
-        );
+        ensure!(item.starts_with(".build"), "keep requires .build");
         let parent = safe(root, item.parent().context("missing product parent")?)?;
         let leaf = item.file_name().context("missing product name")?;
         let path = directory(&parent, false)?.join(leaf);
@@ -274,10 +243,8 @@ fn collect(args: &Args, root: &Path) -> Result<Plan> {
         } else {
             path.canonicalize()?
         };
-        ensure!(
-            canonical.starts_with(&build) && canonical != build,
-            "invalid product path"
-        );
+        let product = canonical.starts_with(&build) && canonical != build;
+        ensure!(product, "invalid product path");
         plan.keep.insert(canonical);
     }
     let image = env::current_exe()?.canonicalize()?;
@@ -291,16 +258,12 @@ fn collect(args: &Args, root: &Path) -> Result<Plan> {
         }
         plan.keep.insert(image);
     } else {
-        ensure!(
-            image.starts_with(root.join(".deps")),
-            "unexpected cleanup location"
-        );
+        let installed = image.starts_with(root.join(".deps"));
+        ensure!(installed, "unexpected cleanup location");
     }
     for old in ["config", "download"] {
-        ensure!(
-            !safe(&runtime, old)?.try_exists()?,
-            "migrate legacy runtime {old} before cleanup"
-        );
+        let legacy = safe(&runtime, old)?;
+        ensure!(!legacy.try_exists()?, "migrate runtime {old} first");
     }
     for name in [".runtime", ".build", ".deps"] {
         let path = safe(root, name)?;
@@ -370,29 +333,18 @@ impl Plan {
         for (path, id) in &self.roots {
             let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
             let f = open_entry(path, FILE_READ_ATTRIBUTES, share)?;
-            ensure!(
-                !linked(&f.metadata()?) && identity(&f)? == *id,
-                "artifact root changed"
-            );
+            let same = !linked(&f.metadata()?) && identity(&f)? == *id;
+            ensure!(same, "artifact root changed");
             anchors.push(f);
         }
         let mut ids = BTreeMap::<Id, usize>::new();
         for e in self.entries.iter().filter(|e| !e.directory) {
             *ids.entry(e.id).or_default() += 1;
         }
-        let system = System::new_with_specifics(
-            RefreshKind::nothing()
-                .with_processes(ProcessRefreshKind::nothing().with_exe(UpdateKind::Always)),
-        );
-        for (pid, process) in system.processes() {
-            if let Some(image) = process.exe()
-                && let Ok(f) = metadata_handle(image)
-                && let Ok(id) = identity(&f)
-            {
-                ensure!(
-                    !ids.contains_key(&id),
-                    "active process {pid} uses a cleanup target"
-                );
+        for (pid, process) in bridge_utility::processes().processes() {
+            let image = process.exe().and_then(|p| metadata_handle(p).ok());
+            if let Some(id) = image.as_ref().and_then(|f| identity(f).ok()) {
+                ensure!(!ids.contains_key(&id), "active process {pid}");
             }
         }
         // Successful locks and access denials both mark that identity as inspected.
@@ -410,10 +362,8 @@ impl Plan {
             }
             guards.insert(e.id, guard);
         }
-        ensure!(
-            Some(collect(args, root)?.digest()?) == args.apply,
-            "cleanup inputs changed"
-        );
+        let locked = collect(args, root)?.digest()?;
+        ensure!(Some(locked) == args.apply, "cleanup inputs changed");
         let blocked = |path: &Path, skipped: &Skips| {
             skipped
                 .keys()
@@ -442,10 +392,8 @@ fn main() -> Result<()> {
     exit_on_identity(include_bytes!("../Cargo.toml"), code);
     let args = Args::parse();
     let (root, _) = checkout(&args.root)?;
-    ensure!(
-        root.parent().is_some() && args.products_reviewed,
-        "review native outputs first"
-    );
+    let reviewed = root.parent().is_some() && args.products_reviewed;
+    ensure!(reviewed, "review native outputs first");
     let plan = collect(&args, &root)?;
     let hash = plan.digest()?;
     let mut planned = Counts::default();
@@ -476,9 +424,7 @@ fn main() -> Result<()> {
         json!({"status":status,"root":root,"fingerprint":hash,"kept":plan.keep,"planned":planned,
         "removed":removed,"junctions":junctions,"skipped":skipped,"failure":failure})
     );
-    ensure!(
-        matches!(status, "preview" | "completed"),
-        "cleanup incomplete"
-    );
+    let success = matches!(status, "preview" | "completed");
+    ensure!(success, "cleanup incomplete");
     Ok(())
 }

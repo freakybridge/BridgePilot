@@ -15,15 +15,11 @@ use std::{
 const ASSETS: &str = include_str!("../forge/installer/assets.toml");
 const TEMPLATE: &str = include_str!("../forge/templates/AGENTS.md");
 const LIMIT: u64 = 1024 * 1024;
+const UPDATE: &[u8] = include_bytes!("skills/bridgepilot-update/SKILL.md");
+const RELEASE: &[u8] = include_bytes!("skills/bridgepilot-release/SKILL.md");
 const SKILLS: [(&str, &[u8]); 2] = [
-    (
-        "bridgepilot-update",
-        include_bytes!("skills/bridgepilot-update/SKILL.md"),
-    ),
-    (
-        "bridgepilot-release",
-        include_bytes!("skills/bridgepilot-release/SKILL.md"),
-    ),
+    ("bridgepilot-update", UPDATE),
+    ("bridgepilot-release", RELEASE),
 ];
 const SOURCES: [(&str, &[u8]); 4] = [
     ("source/forge/templates/AGENTS.md", TEMPLATE.as_bytes()),
@@ -48,28 +44,18 @@ struct Targets {
 #[command(version)]
 enum Action {
     Targets(Targets),
-    Install {
-        #[arg(long, conflicts_with_all = ["dry_run", "apply"])]
-        check: bool,
-        #[arg(long, conflicts_with = "apply")]
-        dry_run: bool,
-        #[arg(long)]
-        apply: Option<String>,
-    },
+    Install(bridge_utility::Run),
 }
 
 fn main() -> Result<()> {
     let root = directory(&env::current_dir()?, false)?;
-    let result = match Action::parse() {
-        Action::Targets(args) => targets(&root, args)?,
-        Action::Install {
-            check,
-            dry_run,
-            apply,
-        } => install(&root, check, dry_run, apply)?,
-    };
-    println!("{result}");
-    Ok(())
+    match Action::parse() {
+        Action::Targets(args) => {
+            println!("{}", targets(&root, args)?);
+            Ok(())
+        }
+        Action::Install(run) => bridge_utility::report(install(&root, &run), run.check),
+    }
 }
 
 fn query(root: &Path, args: &[&str], input: &[u8]) -> Result<String> {
@@ -171,12 +157,12 @@ fn targets(root: &Path, args: Targets) -> Result<Value> {
     for path in &selected {
         let (id, status, push, _) = &inventory[path];
         let duplicate = selected.iter().any(|p| {
-            let other = &inventory[p];
+            let (other, _, dest, _) = &inventory[p];
             let shared = push
                 .as_ref()
-                .zip(other.2.as_ref())
+                .zip(dest.as_ref())
                 .is_some_and(|(a, b)| a.2 == b.2);
-            p != path && (other.0 == *id || shared)
+            p != path && (other == id || shared)
         });
         let state = if duplicate { "ambiguous" } else { status };
         rows.push(json!({"repository":id,"status":state,"root":path}));
@@ -199,10 +185,8 @@ fn enrollment(path: &Path, trusted: &[String]) -> Result<&'static str> {
     let text = std::str::from_utf8(&data)?;
     if text.contains("BRIDGEFORGE:") {
         let public = public_block(text)?.replace("\r\n", "\n");
-        ensure!(
-            trusted.contains(&sha256(public.as_bytes())),
-            "unknown public block"
-        );
+        let digest = sha256(public.as_bytes());
+        ensure!(trusted.contains(&digest), "unknown public block");
         return Ok("matched");
     }
     let hook = read(&path.join(".codex/hooks.json"), LIMIT)?.unwrap_or_default();
@@ -216,10 +200,8 @@ fn verify_push(root: &Path, id: &str) -> Result<(String, String, String)> {
     let inspect = |args: &[&str]| query(root, args, &[]);
     let branch = inspect(&["symbolic-ref", "--quiet", "HEAD"])?;
     let remote = inspect(&["for-each-ref", "--format=%(push:remotename)", &branch])?;
-    ensure!(
-        remote.lines().count() == 1 && !remote.starts_with('-'),
-        "no unique push remote"
-    );
+    let unique = remote.lines().count() == 1 && !remote.starts_with('-');
+    ensure!(unique, "no unique push remote");
     let url = inspect(&["remote", "get-url", "--push", "--all", &remote])?;
     ensure!(repository(&url)? == id, "unexpected push URL");
     let common = inspect(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
@@ -279,9 +261,8 @@ fn skill_changes(root: &Path, home: &Path, check: bool) -> Result<Vec<Change>> {
         if let Some(old) = &before {
             let oid = query(root, &["hash-object", "--no-filters", "--stdin"], old)?;
             let history = query(root, &["rev-list", "--objects", "HEAD", "--", &source], &[])?;
-            let known = history
-                .lines()
-                .any(|l| l.split_once(' ') == Some((&oid, &source)));
+            let entry = format!("{oid} {source}");
+            let known = history.lines().any(|l| l == entry);
             ensure!(known, "unrecognized or edited skill preserved: {name}");
         }
         changes.push(Change::new(path, before, Some(data.to_vec())));
@@ -289,48 +270,60 @@ fn skill_changes(root: &Path, home: &Path, check: bool) -> Result<Vec<Change>> {
     Ok(changes)
 }
 
-fn install(root: &Path, check: bool, preview: bool, expected: Option<String>) -> Result<Value> {
+fn install(root: &Path, run: &bridge_utility::Run) -> Result<Value> {
     let home = codex_home()?;
-    let mut changes = skill_changes(root, &home, check)?;
-    let legacy = safe(&home, "skills/.bridgepilot.lock")?;
-    let mut review = Vec::new();
+    let mut changes = skill_changes(root, &home, run.check)?;
+    let mut audit = bridge_utility::Audit::default();
     let old = ".runtime/keep-config/repositories.txt";
-    if !std::fs::symlink_metadata(root.join(old))
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-    {
-        review.push(old);
-    }
-    if let Some(data) = read(&legacy, LIMIT)? {
-        if data.is_empty() && !check {
-            changes.push(Change::new(legacy, Some(data), None));
-        } else {
-            review.push(if data.is_empty() {
-                "pending: skills/.bridgepilot.lock"
-            } else {
-                "protected: modified skills/.bridgepilot.lock"
-            });
+    for (base, key) in [(root, old), (&home, "skills/.bridgepilot.lock")] {
+        let path = base.join(key);
+        if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            continue;
         }
+        let file = match bridge_utility::retirement_file(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                audit.blocked.insert(key.into(), e.to_string());
+                continue;
+            }
+        };
+        if key == old || run.check || file.metadata()?.len() != 0 {
+            audit.review.insert(key.into(), "obsolete file".into());
+            if !run.retire.iter().any(|k| k == key) {
+                continue;
+            }
+        }
+        let bytes = bridge_utility::read_file(&path, file, LIMIT)?;
+        changes.push(Change::new(path, Some(bytes), None));
     }
+    let preview = run.check || run.dry_run;
+    if !preview && run.apply.is_none() {
+        ensure!(run.retire.is_empty(), "preview retirements first");
+    }
+    audit.decide(run)?;
     let files: Vec<_> = changes.iter().map(|c| json!({
         "path":c.path,"before":c.before.as_deref().map(sha256),"after":c.after.as_deref().map(sha256)
     })).collect();
-    let fingerprint = sha256(&serde_json::to_vec(&(
-        &home,
-        &files,
-        &review,
-        SKILLS.map(|(_, s)| sha256(s)),
-    ))?);
-    ensure!(expected.is_none_or(|s| s == fingerprint), "BP plan changed");
-    let mut status = "current";
+    let scope = (&home, &files, &audit, SKILLS.map(|(_, s)| sha256(s)));
+    let fingerprint = sha256(&serde_json::to_vec(&scope)?);
+    let bound = run.apply.as_ref().is_none_or(|s| s == &fingerprint);
+    ensure!(bound, "BP plan changed");
     let mut backup = None;
-    if !changes.is_empty() && !check && !preview {
+    let status = if changes.is_empty() {
+        "current"
+    } else if preview {
+        "planned"
+    } else {
         let _lock = lock(&safe(&home, "bridgepilot/install.lock")?)?;
         let dir = safe(&home, format!("bridgepilot/backup-{fingerprint}"))?;
         for c in &changes {
             c.verify(&c.before)?;
             if let Some(data) = &c.before {
                 bridge_utility::single_file(&c.path)?;
-                bridge_utility::backup(&safe(&dir, c.path.strip_prefix(&home)?)?, data)?;
+                let personal = c.path.strip_prefix(&home);
+                let rel = personal.or_else(|_| c.path.strip_prefix(root))?;
+                bridge_utility::backup(&safe(&dir, rel)?, data)?;
                 backup = Some(dir.clone());
             }
         }
@@ -344,12 +337,11 @@ fn install(root: &Path, check: bool, preview: bool, expected: Option<String>) ->
             skill_changes(root, &home, true).map(drop)
         })
         .with_context(|| format!("BP recovery path: {}", dir.display()))?;
-        status = "applied";
-    } else if !changes.is_empty() {
-        status = "planned";
-    }
-    Ok(
-        json!({"status":status,"skills":SKILLS.map(|(n,_)|n),"changed":changes.len(),"skills_root":home.join("skills"),
-            "changes":files,"fingerprint":fingerprint,"review":review,"backup":backup}),
-    )
+        "applied"
+    };
+    let result = json!({"status":status,"skills":SKILLS.map(|(n,_)|n),"changed":changes.len(),"skills_root":home.join("skills"),
+        "changes":files,"fingerprint":fingerprint,"backup":backup});
+    let mut out = audit.result(result, run, &changes, false);
+    out["review"] = json!(audit.review.keys().collect::<Vec<_>>());
+    Ok(out)
 }

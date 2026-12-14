@@ -26,7 +26,7 @@ if ($LASTEXITCODE -ne 0) { throw 'BF build failed' }
 ## BF 项目安装和升级
 
 1. 先确认目标是单独的正式 Git 根。全新项目按授权先创建仓库。确认项目名称、代码目录、原生版本、构建和发布依据。在项目自己的 INSTALL.md 记录实际命令。初始化业务工程和迁移特殊资料由 Agent 按授权完成。下列命令均在 BF 源码根执行。
-2. 运行预览。输出的 `changes` 列出创建、替换和退役，`gaps` 列出不能自动处置的文件。同时查看 `review`、`kept` 和 `empty`，按[历史资产处理](#历史资产处理)核实。只要求预览时止于此。
+2. 运行预览。输出的 `changes` 列出创建、替换和退役，`gaps` 列出不能自动处置的文件。同时查看 `review`、`kept`、`blocked` 和 `empty`，按[历史资产处理](#历史资产处理)核实。只要求预览时止于此。
 
 ```powershell
 $project = 'D:\Work\Example'
@@ -49,25 +49,27 @@ if ($LASTEXITCODE -ne 0) { throw 'Check backup and local state' }
 
 ## 历史资产处理
 
-适用于 BF 的 `--project`、`--user` 和 `--factory`。每个目标独立预览和应用，同版本也检查。已登记的历史模板按清单摘要退役。对历史程序、收据、旧 Skill 和运行资料，先检查 `review`。不依据名称清空父目录。
+适用于 BF 的 `--project`、`--user` 和 `--factory`，每个目标独立预览和应用，同版本也检查。BP 私有入口和旧清单由下文的 BP 安装命令处理。升级不调用普通 `cleanup`。
 
-1. 核实实际调用方。检查当前和拟安装的 Hook、脚本、Git hooksPath、进程、Windows 计划任务、自动化及已打开的旧会话。程序会检查部分本地注册，不能发现所有外部调用。外部依赖未排除时保留相应资产，不声明已清理。核实无外部依赖后，加入 `--references-reviewed` 重新预览。核实过的旧程序和配对收据、匹配可信摘要的生成物、同时满足登记和禁用条件的旧 Skill 可自动退役。
-2. `kept` 为保留项，`review` 为待核实项。列出目标、相对路径、证据和影响，只问“退役 / 保留”。未答或选择保留的文件不移除。每次升级重新询问，不保存跨批决定。`protected` 和 `blocked` 项不能强制退役，须先核实配置归属、解除调用或路径冲突。不要输出授权或配置正文。
-3. 对用户本次同意退役且可安全处理的文件，把 `review` 中的相对路径逐项传给 `--retire`，保留斜杠和大小写。现存的旧程序和配对收据须一起选择。目录按列出的具体文件选择。禁止传入任意路径。只在原始证据相同、所选变更完全符合决定时使用最新指纹。示例假定用户已选择退役一份旧发布资料。
+1. CLI 根据清单、摘要、登记、禁用状态和占用情况判断。核查范围包括目标配置、Hook、登记的旧脚本、自动化、项目实际 Git Hook 路径、可见进程和 Windows 计划任务。它不遍历任意业务脚本，也无法确认外部主机、不可见进程或旧会话中的所有调用。已知额外依赖时停止相关写入。旧参数 `--references-reviewed` 仅兼容旧命令，不能放行退役。
+2. CLI 自动退役有充分证据且通过检查的资产，原地保留 `kept` 及受阻的 `blocked`，只对 `review` 项询问“退役 / 保留”。未答不移除，按待处理报告。决定仅本批有效。损坏的登记或无法检查的任务会保护相关项，独立项可以继续。不要输出凭据或个人配置正文。
+3. 选择标识是 `review` 返回的相对路径。仅原样逐项传入 `--retire` 或 `--preserve`，现存的配对程序和收据一起选择。加上选择重新预览，核对 `evidence`、批准项、变化和最新指纹。下面的例子仅适用于预览已列出对应路径，且用户已明确选择退役的情形。
 
 ```powershell
-$target = @('--project', $project, '--references-reviewed')
+$target = @('--project', $project)
 $before = & .\.build\bridgeforge\cargo\release\install.exe @target --dry-run | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Review project gaps first' }
 $before.review
-$choice = @('--retire', '.runtime/bridgeforge-codex/native-release/old.txt')
+$old = '.runtime/bridgeforge-codex/release-preparation/old.txt'
+if ($old -cnotin $before.review.PSObject.Properties.Name) { throw 'No such pending item' }
+$choice = @('--retire', $old)
 $after = & .\.build\bridgeforge\cargo\release\install.exe @target @choice --dry-run | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $before.evidence -ne $after.evidence) { throw 'Review changed inputs' }
 $after.changes
 $after.approved
 ```
 
-4. 核对上一步结果后执行应用。没有人工退役时省略选择参数，使用此次无选择预览的指纹。最终检查去掉已消费的选择，保留其他参数。
+4. 核对上一步结果后执行应用。没有人工决定时省略选择参数，使用此次无选择预览的指纹。最终检查去掉已消费的选择，保留其他参数。
 
 ```powershell
 & .\.build\bridgeforge\cargo\release\install.exe @target @choice --apply $after.fingerprint
@@ -76,7 +78,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Check recovery before continuing' }
 if ($LASTEXITCODE -ne 0) { throw 'Target not current' }
 ```
 
-5. 分开报告有效安装与历史残留。`current` 只说明该模式下没有待写入的变更，仍须查看 `review`。重开会话检验旧调用是否停止。发现旧目录再生要报告来源与未决项，不循环删除。
+5. 分开报告安装和清理。安装看 `install_status`，清理看 `cleanup_status`。后者的 `clean` 表示无需处理，`completed` 表示本次处理完毕，`pending` 可能仍有待执行、未答或受阻项，`failed` 表示执行失败。先核对退出码及 `gaps`，不能只看 `current`。通过 `changes`、`empty` 和 `approved` 区分自动与批准的退役。`--check` 不带本次选择，会重新列出保留项，同批按应用结果汇报。发现新增问题或旧目录再生要报告，不循环删除。
 
 升级保留决定不改变普通 `$cleanup` 的范围。它会清除新旧 `.runtime/` 骨架运行产物，包括已结束事务的恢复副本。需要继续留存的资料先由用户安排保存。工具与安装依据由受管文件、原生清单和工具摘要提供，清空后无须手工补回旧锁、目录或备份。运行中的事务应先完成或恢复。
 
@@ -187,13 +189,13 @@ if ($LASTEXITCODE -ne 0) { throw 'BP install failed' }
 & .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe install --check
 ```
 
-BP 维护两个私有 Skill（`bridgepilot-update`、`bridgepilot-release`），退役旧版空锁 `skills/.bridgepilot.lock`，非空则保留并报告。校验根 Cargo 清单、锁文件、BP 源码和 Skill，安装时只替换可由本检出同路径历史证明的旧版。被替换文件备份在 `bridgepilot/backup-<指纹>/`，按 `restore.json` 对照摘要。`install --check` 核对两个 Skill 并报告锁状态。校验成功后在新会话检查两个入口。维护工具留在源码根的 `.build/`，不安装常驻程序。
+BP 维护两个私有 Skill（`bridgepilot-update`、`bridgepilot-release`），退役旧版空锁 `skills/.bridgepilot.lock`，非空则报告用户决定。校验根 Cargo 清单、锁文件、BP 源码和 Skill，安装时只替换可由本检出同路径历史证明的旧版。被替换文件备份在 `bridgepilot/backup-<指纹>/`，按 `restore.json` 对照摘要。`install --check` 核对两个 Skill 并报告锁状态。校验成功后在新会话检查两个入口。维护工具留在源码根的 `.build/`，不安装常驻程序。
 
 ### 旧版首次切换
 
 BP 10 起，`targets` 不再依赖个人仓库清单。旧入口若先报 `repositories.txt missing`，无需创建空文件或补登记。取得本机更新授权后先在专用检出核实唯一官方来源、真实 Git 根、干净 main。按上一节安全快进到包含新入口的正式提交（不使用未发布的开发树），再从新提交直接执行第 3 步。检查两个私有 Skill 的安装结果，加载新版升级 Skill，从“原生发现”接续本次原始限制。若原任务处于暂停状态，须先取得恢复指令。
 
-每次 BP 安装检查只报告旧 `.runtime/keep-config/repositories.txt` 路径，不解析内容，不参与选仓。发现时只问“退役 / 保留”，无答复和保留均不动，下次重问。用户选择退役后，单独核实专用根、普通文件身份、备份和占用，仅移除该文件。链接、权限或归属不明时保留并报告。不得删除父目录、生成替代名单或将历史地址写入其他配置。只读预览和发布均不执行退役。
+BP 安装命令的 `review` 返回相对路径列表。每次检查只报告旧 `.runtime/keep-config/repositories.txt` 路径，不解析内容，不参与选仓。发现时只问“退役 / 保留”，无答复和保留均不动，下次重问。将选择原样传给 `bridgepilot-maintenance.exe install --dry-run`，例如 `--preserve .runtime/keep-config/repositories.txt`。选择退役时改用 `--retire`。复查预览后以同样选择和最新 `--apply <fingerprint>` 应用，随后去掉选择执行 `install --check`。只有明确选择退役才读取旧清单的原始字节用于摘要与备份。链接、权限或归属不明时保留并报告。不得删除父目录、生成替代名单或将历史地址写入其他配置。只读预览和发布均不执行退役。
 
 ### 原生项目发现
 

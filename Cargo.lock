@@ -95,20 +95,25 @@ dependencies = [
 
 [[package]]
 name = "bridge-utility"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "atomicwrites",
+ "clap",
  "fs4",
  "process-wrap",
  "regex",
+ "serde",
+ "serde_json",
  "sha2",
+ "sysinfo",
  "windows-sys 0.61.2",
+ "xml-rs",
 ]
 
 [[package]]
 name = "bridgeforge"
-version = "26.0.1"
+version = "26.1.0"
 dependencies = [
  "anyhow",
  "atomicwrites",
@@ -117,7 +122,6 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "sysinfo",
  "tempfile",
  "toml_edit",
  "tree-sitter",
@@ -125,12 +129,11 @@ dependencies = [
  "tree-sitter-powershell",
  "walkdir",
  "windows-sys 0.61.2",
- "xml-rs",
 ]
 
 [[package]]
 name = "bridgepilot-maintenance"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "bridge-utility",
