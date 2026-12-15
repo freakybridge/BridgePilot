@@ -110,7 +110,7 @@
 
 ## TODO-029 confirm 预算流程的非必要依赖
 
-- 事实：[confirm](../../source/forge/templates/skills/confirm/SKILL.md) 与[周额度估算](../../source/forge/templates/skills/confirm/references/weekly-quota.md) 将预算输出关联到账户、模型、速度、计量口径和系数；无适用依据时要求补问参考。本轮缺少本机系数记录，未编造百分比，也没有实际阻断调研。
+- 事实：[confirm](../../source/forge/templates/skills/confirm/SKILL.md) 与[旧版周额度估算](../1_delivery/weekly-quota-budget/requirements_2026-10-02_weekly-quota-budget.md#周额度退役验收) 将预算输出关联到账户、模型、速度、计量口径和系数；无适用依据时要求补问参考。本轮缺少本机系数记录，未编造百分比，也没有实际阻断调研。
 - 风险判断：估算前置可能将用户任务转为额度校准访谈；本轮证明依赖缺失，不证明所有任务都会被阻断。
 - 建议：保留范围、时间、Agent 和验证预算；有可靠计量时报告实测，其他情况标记估算；周额度占比仅在可靠依据可用或用户确有需要时提供，缺少系数不阻断原任务。
 - 参照：Spec Kit 的独立任务入口、OpenSpec 的探索/提案入口支持按任务选择流程，但并未提供适用于本账户的额度换算方案。

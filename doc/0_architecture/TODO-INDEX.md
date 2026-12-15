@@ -32,7 +32,7 @@
 | TODO-026 | 2026-10-24 | 迁移中断恢复说明冲突：Skill 允许核实后继承有效决定，INSTALL 与设计仍要求从首项重来；待逐项决定统一口径，尚未修复 | 待确认 | 后续事项 | [来源：骨架对标第1项](../3_reference/skeleton-benchmark_2026-10-24.md#todo-026-迁移中断恢复说明冲突) |
 | TODO-027 | 2026-10-24 | 评估公共 AGENTS 常驻原则与操作细节的分层，按触发场景和事实源有界精简；尚无性能因果证据，未采纳或实施 | 待确认 | 后续事项 | [来源：骨架对标第2项](../3_reference/skeleton-benchmark_2026-10-24.md#todo-027-公共-agents-有界精简) |
 | TODO-028 | 2026-10-24 | 按个人自用或团队分发定位评估用户级 AGENTS 统一覆盖与个人定制策略；当前行为明确，是否改变待决定 | 待确认 | 后续事项 | [来源：骨架对标第3项](../3_reference/skeleton-benchmark_2026-10-24.md#todo-028-用户级统一覆盖与个人定制) |
-| TODO-029 | 2026-10-24 | 评估 confirm 周额度系数缺失时的流程降级，避免非必要估算依赖阻断原任务；保留既有预算决定，未修改合同 | 待确认 | 后续事项 | [来源：骨架对标第4项](../3_reference/skeleton-benchmark_2026-10-24.md#todo-029-confirm-预算流程的非必要依赖) |
+| TODO-029 | 2026-10-24 | 移除周额度预估和系数依赖，只保留 token 消耗预估 | 已完成 | 后续事项 | [来源：骨架对标第4项](../3_reference/skeleton-benchmark_2026-10-24.md#todo-029-confirm-预算流程的非必要依赖)、[验收：TODO-029](../1_delivery/weekly-quota-budget/requirements_2026-10-02_weekly-quota-budget.md#周额度退役验收) |
 | TODO-030 | 2026-10-24 | 梳理 Hook 事前阻断、事后反馈和辅助维护的对外保证及覆盖；不重复 TODO-024 工程开发，不据此直接增删 Hook | 待确认 | 后续事项 | [来源：骨架对标第5项](../3_reference/skeleton-benchmark_2026-10-24.md#todo-030-hook-保证边界与验证) |
 | TODO-031 | 2026-10-24 | 复用现有 AGENTS 行为用例评估现版与候选版，补独立上下文的模型对照证据；静态用例检查不等于行为通过，评测未启动 | 待确认 | 后续事项 | [来源：骨架对标第6项](../3_reference/skeleton-benchmark_2026-10-24.md#todo-031-复用行为用例验证-agents-效果) |
 | TODO-032 | 2026-10-24 | source 九包、独立版本收口、Skills 迁移、公共投影、构建分发与 dogfood 已验收；忽略模板已移回 templates/hooks/.gitignore；未提交推送发布，未修改真实下游 | 已完成 | 原需求 | [需求：源码子包与分发重构](../1_delivery/source-workspace-refactor/requirements_2026-10-24_source-workspace.md)、[验收：TODO-032](../1_delivery/source-workspace-refactor/requirements_2026-10-24_source-workspace.md#用户验收2026-10-25) |
