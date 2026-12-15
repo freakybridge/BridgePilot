@@ -1,8 +1,8 @@
 //! BP owns selection and the two personal skills. BF owns its separate profile and project plans.
 use anyhow::{Context, Result, ensure};
 use bridge_utility::{
-    Change, Run, apply, checked, checkout, codex_home, directory, git, output_line, public_block,
-    read, report, safe, sha256, verify_bytes, verify_sources,
+    Change, InstallPlan, Run, checked, checkout, codex_home, directory, git, output_line,
+    public_block, read, report, safe, sha256, verify_bytes, verify_sources,
 };
 use clap::Parser;
 use serde_json::{Value, json};
@@ -13,8 +13,6 @@ use std::{
     process::Command,
 };
 
-const ASSETS: &str = include_str!("../forge/installer/assets.toml");
-const TEMPLATE: &str = include_str!("../forge/templates/AGENTS.md");
 const LIMIT: u64 = 1024 * 1024;
 const MEMORY_ACCOUNT: &str = "freakybridge";
 const UPDATE: &[u8] = include_bytes!("skills/bridgepilot-update/SKILL.md");
@@ -23,9 +21,7 @@ const SKILLS: [(&str, &[u8]); 2] = [
     ("bridgepilot-update", UPDATE),
     ("bridgepilot-release", RELEASE),
 ];
-const SOURCES: [(&str, &[u8]); 4] = [
-    ("source/forge/templates/AGENTS.md", TEMPLATE.as_bytes()),
-    ("source/forge/installer/assets.toml", ASSETS.as_bytes()),
+const SOURCES: [(&str, &[u8]); 2] = [
     ("source/pilot/Cargo.toml", include_bytes!("Cargo.toml")),
     ("source/pilot/dispatch.rs", include_bytes!("dispatch.rs")),
 ];
@@ -49,18 +45,21 @@ enum Action {
     Install(Run),
     Source(Run),
     /// Complete BP setup with immediate two-way sync and a 15-minute task for the BP account.
-    Memory {
-        #[arg(long, conflicts_with_all=["check","owner"])]
-        dry_run: bool,
-        #[arg(long, conflicts_with = "owner")]
-        check: bool,
-        #[arg(long, requires = "accept_share")]
-        owner: Option<String>,
-        #[arg(long, requires = "owner")]
-        accept_share: bool,
-        #[arg(long, requires = "owner")]
-        device: Option<String>,
-    },
+    Memory(Memory),
+}
+
+#[derive(clap::Args, Default)]
+struct Memory {
+    #[arg(long, conflicts_with_all=["check","owner"])]
+    dry_run: bool,
+    #[arg(long, conflicts_with = "owner")]
+    check: bool,
+    #[arg(long, requires = "accept_share")]
+    owner: Option<String>,
+    #[arg(long, requires = "owner")]
+    accept_share: bool,
+    #[arg(long, requires = "owner")]
+    device: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -68,30 +67,40 @@ fn main() -> Result<()> {
     match Action::parse() {
         Action::Targets(args) => report(targets(&root, args), false),
         Action::Source(run) => report(source(&root, run), false),
-        Action::Install(run) => report(install(&root, &run), run.check),
-        Action::Memory {
-            dry_run,
-            check,
-            owner,
-            device,
-            ..
-        } => memory(&root, dry_run, check, owner, device),
+        Action::Install(run) => {
+            let exe = env::current_exe()?.with_file_name("install.exe");
+            if run.update || run.apply.is_some() {
+                dedicated(&root, &codex_home()?)?;
+            }
+            if run.update {
+                official(&root)?;
+                ensure!(exe.is_file(), "build BP and BF together");
+            }
+            report(install(&root, &run), run.check)?;
+            if run.update {
+                let args = ["--user", "--replace-preferences", "--update"];
+                println!("{}", invoke(&exe, &args)?);
+                memory(&root, Memory::default())?;
+            }
+            Ok(())
+        }
+        Action::Memory(options) => memory(&root, options),
     }
 }
 
-fn memory(
-    root: &Path,
-    dry: bool,
-    check: bool,
-    owner: Option<String>,
-    device: Option<String>,
-) -> Result<()> {
+fn invoke(exe: &Path, args: &[&str]) -> Result<String> {
+    let out = bridge_utility::run(Command::new(exe).args(args), &[], 600)?;
+    let err = String::from_utf8_lossy(&out.stderr);
+    ensure!(out.status.success(), "{} {}: {err}", exe.display(), args[0]);
+    output_line(out.stdout)
+}
+
+fn memory(root: &Path, options: Memory) -> Result<()> {
     let home = codex_home()?;
+    dedicated(root, &home)?;
     skill_changes(root, &home, true)?;
     let exe = safe(&home, "bridgeforge/bin/sync_memory.exe")?;
-    let build = safe(root, ".build/bridgeforge/cargo/release/sync_memory.exe")?;
-    let bytes = read(&build, 128 * LIMIT)?.context("build BF first")?;
-    let input = |file: &str| read(&safe(root, file)?, LIMIT)?.context("missing BF input");
+    let bytes = bridge_utility::verified_tool(root, "sync_memory")?;
     let receipt = safe(&home, "bridgeforge/bin/tools.sha256")?;
     let receipt: Value =
         serde_json::from_slice(&read(&receipt, LIMIT)?.context("install BF first")?)?;
@@ -101,61 +110,36 @@ fn memory(
     );
     let call = |args: &[&str]| -> Result<String> {
         verify_bytes(&exe, Some(&bytes))?;
-        let timeout = if args[0] == "ensure" { 600 } else { 75 };
-        let out = bridge_utility::run(Command::new(&exe).args(args), &[], timeout)?;
-        ensure!(
-            out.status.success(),
-            "Memory {} failed: {}",
-            args[0],
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-        output_line(out.stdout)
+        invoke(&exe, args)
     };
-    let expected = bridge_utility::tool_identity(
-        &input("source/forge/Cargo.toml")?,
-        &input("source/forge/tools/sync_memory.rs")?,
-    );
-    ensure!(call(&["--identity"])? == expected, "rebuild BF");
-    let status = || -> Result<Value> { Ok(serde_json::from_str(&call(&["status"])?)?) };
-    let mut info = status()?;
     let mut result = Value::Null;
-    let auth = info["authorization"]
-        .as_str()
-        .context("missing Memory status")?;
-    if !dry && !check && matches!(auth, "unconfigured" | "manual" | "automatic") {
+    if !options.dry_run && !options.check {
         let mut args = vec!["ensure"];
-        if let Some(ref name) = owner {
+        if let Some(ref name) = options.owner {
             args.extend(["--owner", name, "--accept-share"]);
-        } else if auth == "unconfigured"
-            || (auth == "manual" && info["schedule"]["status"] == "missing")
-        {
+        } else {
             args.extend(["--account", MEMORY_ACCOUNT]);
         }
-        if let Some(ref name) = device {
+        if let Some(ref name) = options.device {
             args.extend(["--device", name]);
         }
         result = serde_json::from_str(&call(&args)?)?;
-        info = status()?;
     }
+    let info: Value = serde_json::from_str(&call(&["status"])?)?;
     let ready = info["ready"] == true;
-    println!(
-        "{}",
-        json!({"memory":info,"operation":result,"ready":ready})
-    );
-    ensure!(
-        dry || ready,
-        "Memory not ready; see authorization and schedule"
-    );
+    let status = json!({"memory":info,"operation":result,"ready":ready});
+    println!("{status}");
+    ensure!(options.dry_run || ready, "Memory not ready");
     Ok(())
 }
 
-fn query(root: &Path, args: &[&str], input: &[u8]) -> Result<String> {
-    output_line(checked(git(root)?.args(args), input, 30)?)
+fn query(root: &Path, args: &[&str]) -> Result<String> {
+    output_line(checked(git(root)?.args(args), &[], 30)?)
 }
 
 fn official(root: &Path) -> Result<String> {
     let url = "https://github.com/freakybridge/BridgePilot.git";
-    let q = |args: &[&str]| query(root, args, &[]);
+    let q = |args: &[&str]| query(root, args);
     let db = safe(root, ".git")?;
     ensure!(db.is_dir(), "standalone Git checkout required");
     let alternate = "objects/info/alternates";
@@ -183,16 +167,21 @@ fn official(root: &Path) -> Result<String> {
     Ok(head)
 }
 
+fn dedicated(root: &Path, home: &Path) -> Result<PathBuf> {
+    let path = safe(home, "bridgeforge/source")?;
+    let bin = safe(
+        root,
+        ".build/bridgepilot/cargo/release/bridgepilot-maintenance.exe",
+    )?;
+    ensure!(directory(&path, false)? == root, "wrong BP root");
+    ensure!(env::current_exe()?.canonicalize()? == bin, "wrong BP build");
+    Ok(path)
+}
+
 fn source(root: &Path, run: Run) -> Result<Value> {
     use bridge_utility::{Entry, Sweep, absent, dir_id, metadata_handle, slash};
-    let no_files = run.retire.is_empty() && run.preserve.is_empty();
-    ensure!(no_files, "source does not accept file choices");
     let home = codex_home()?;
-    let source = safe(&home, "bridgeforge/source")?;
-    let bin = root.join(".build/bridgepilot");
-    let installed = env::current_exe()?.canonicalize()?.starts_with(bin);
-    let local = directory(&source, false)? == root && installed;
-    ensure!(local, "use installed source and maintenance tool");
+    let source = dedicated(root, &home)?;
     let verify = || skill_changes(root, &home, true).and_then(|_| official(root));
     let head = verify()?;
     let user = PathBuf::from(env::var_os("USERPROFILE").context("USERPROFILE")?);
@@ -201,7 +190,7 @@ fn source(root: &Path, run: Run) -> Result<Value> {
         return Ok(json!({"status":"current","source":source,"commit":head}));
     }
     let old = directory(&old, false)?;
-    let git = |args: &[&str]| query(&old, args, &[]);
+    let git = |args: &[&str]| query(&old, args);
     let names = ["config", "--local", "--no-includes", "--name-only", "-l"];
     let allowed = regex::Regex::new(
         r"^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|symlinks|ignorecase|longpaths)|remote\.origin\.(url|fetch)|branch\.main\.(remote|merge))$",
@@ -209,11 +198,11 @@ fn source(root: &Path, run: Run) -> Result<Value> {
     let known = git(&names)?.lines().all(|s| allowed.is_match(s));
     ensure!(known, "local Git configuration");
     let prior = official(&old)?;
-    query(root, &["merge-base", "--is-ancestor", &prior, &head], &[])?;
+    query(root, &["merge-base", "--is-ancestor", &prior, &head])?;
     let commits = git(&["rev-list", "--count", "--all", "--reflog", "--not", "HEAD"])?;
     ensure!(commits == "0", "local commits");
     let refs = ["for-each-ref", "--format=%(refname) %(objectname)"];
-    let new = query(root, &refs, &[])?;
+    let new = query(root, &refs)?;
     let main = regex::Regex::new(r"^refs/(heads/main|remotes/origin/(HEAD|main)) ")?;
     for r in git(&refs)?.lines() {
         let shared = r.starts_with("refs/tags/") && new.lines().any(|s| s == r);
@@ -254,8 +243,11 @@ fn source(root: &Path, run: Run) -> Result<Value> {
     let hash = plan.digest()?;
     let mut status = "planned";
     let mut removed = Vec::new();
-    if let Some(expected) = run.apply {
-        ensure!(expected == hash, "stale source plan");
+    if run.update || run.apply.is_some() {
+        ensure!(
+            run.apply.is_none_or(|expected| expected == hash),
+            "stale source plan"
+        );
         let _lock = bridge_utility::profile_lock(&home)?;
         let locked = || scan(false);
         let result = plan.execute(false, locked, &mut removed, &mut BTreeMap::new());
@@ -270,12 +262,6 @@ fn source(root: &Path, run: Run) -> Result<Value> {
 
 fn targets(root: &Path, args: Targets) -> Result<Value> {
     verify_sources(root, &SOURCES)?;
-    let catalog: Value = toml_edit::de::from_str(ASSETS)?;
-    let public = &catalog["root.agents"];
-    let digest = sha256(TEMPLATE.as_bytes());
-    ensure!(public["sha256"] == digest, "AGENTS source mismatch");
-    let mut trusted: Vec<String> = serde_json::from_value(public["history"].clone())?;
-    trusted.push(sha256(public_block(TEMPLATE)?.as_bytes()));
     let paired = args.label.is_empty() || args.label.len() == args.candidate.len();
     ensure!(paired, "one label per candidate");
     let mut roots = BTreeMap::<_, BTreeSet<_>>::new();
@@ -299,7 +285,7 @@ fn targets(root: &Path, args: Targets) -> Result<Value> {
         if rejected.contains_key(path) {
             continue;
         }
-        let origin = query(path, &["remote", "get-url", "--all", "origin"], &[]);
+        let origin = query(path, &["remote", "get-url", "--all", "origin"]);
         let Ok((id, fetch)) = origin.and_then(|s| Ok((repository(&s)?, s))) else {
             rejected.insert(path.clone(), "invalid_origin");
             continue;
@@ -313,7 +299,7 @@ fn targets(root: &Path, args: Targets) -> Result<Value> {
         let push = verify_push(path, &id).ok();
         let status = match push {
             None => "blocked",
-            Some(_) => enrollment(path, &trusted).unwrap_or("conflict"),
+            Some(_) => enrollment(path).unwrap_or("conflict"),
         };
         let name = id.rsplit('/').next().unwrap().to_lowercase();
         if all {
@@ -366,7 +352,7 @@ fn targets(root: &Path, args: Targets) -> Result<Value> {
             p != path && (other == id || shared)
         });
         let state = if duplicate { "ambiguous" } else { status };
-        rows.push(json!({"repository":id,"status":state,"root":path}));
+        rows.push(json!({"repository":id,"status":state,"root":path,"branch":push.as_ref().map(|p| &p.0)}));
     }
     let count = rejected.len();
     Ok(json!({"batch_hash":hash,"projects":rows,"rejected_candidates":count,"rejected":rejected}))
@@ -378,24 +364,27 @@ fn path_key(path: &Path) -> String {
     plain.trim_end_matches('\\').to_lowercase()
 }
 
-fn enrollment(path: &Path, trusted: &[String]) -> Result<&'static str> {
+fn enrollment(path: &Path) -> Result<&'static str> {
     let data = read(&path.join("AGENTS.md"), 16 << 20)?.unwrap_or_default();
     let text = std::str::from_utf8(&data)?;
-    if text.contains("BRIDGEFORGE:") {
-        let public = public_block(text)?.replace("\r\n", "\n");
-        let digest = sha256(public.as_bytes());
-        ensure!(trusted.contains(&digest), "unknown public block");
-        return Ok("matched");
+    let markers = text.contains("BRIDGEFORGE:");
+    if markers {
+        public_block(text)?;
     }
     let hook = read(&path.join(".codex/hooks.json"), LIMIT)?.unwrap_or_default();
-    let hint = String::from_utf8_lossy(&hook).contains("bridgeforge")
-        || path.join(".codex/maintenance/bridgeforge-codex").exists()
-        || path.join(".deps/bridgeforge/bin").exists();
+    let managed = String::from_utf8_lossy(&hook).contains("bridgeforge-codex.project-hook.v1:")
+        || path
+            .join(".codex/maintenance/bridgeforge-codex/MAINTENANCE.md")
+            .is_file();
+    if markers && managed {
+        return Ok("matched");
+    }
+    let hint = markers || managed || path.join(".deps/bridgeforge/bin").exists();
     Ok(if hint { "review" } else { "unmanaged" })
 }
 
 fn verify_push(root: &Path, id: &str) -> Result<(String, String, String)> {
-    let inspect = |args: &[&str]| query(root, args, &[]);
+    let inspect = |args: &[&str]| query(root, args);
     let branch = inspect(&["symbolic-ref", "--quiet", "HEAD"])?;
     let remote = inspect(&["for-each-ref", "--format=%(push:remotename)", &branch])?;
     let unique = remote.lines().count() == 1 && !remote.starts_with('-');
@@ -442,94 +431,30 @@ fn skill_changes(root: &Path, home: &Path, check: bool) -> Result<Vec<Change>> {
     let mut changes = Vec::new();
     for (name, data) in SKILLS {
         let file = format!("skills/{name}/SKILL.md");
-        let source = format!("source/pilot/{file}");
-        ensure!(data.len() as u64 <= LIMIT, "oversize skill: {name}");
-        let expected = safe(root, &source)?;
-        verify_bytes(&expected, Some(data)).with_context(|| format!("rebuild {name}"))?;
+        verify_bytes(&safe(root, format!("source/pilot/{file}"))?, Some(data))?;
         let path = safe(home, file)?;
-        let before = read(&path, LIMIT)?;
-        if before.as_deref() == Some(data) {
-            continue;
-        }
-        ensure!(!check, "missing or changed: {name}");
-        if let Some(old) = &before {
-            let oid = query(root, &["hash-object", "--no-filters", "--stdin"], old)?;
-            let history = query(root, &["rev-list", "--objects", "HEAD", "--", &source], &[])?;
-            let entry = format!("{oid} {source}");
-            let known = history.lines().any(|l| l == entry);
-            ensure!(known, "unrecognized or edited skill preserved: {name}");
-        }
-        changes.push(Change::new(path, before, Some(data.to_vec())));
+        let old = read(&path, LIMIT)?;
+        ensure!(
+            !check || old.as_deref() == Some(data),
+            "missing or changed: {name}"
+        );
+        changes.push(Change::new(path, old, Some(data.to_vec())));
     }
     Ok(changes)
 }
 
 fn install(root: &Path, run: &Run) -> Result<Value> {
     let home = codex_home()?;
-    let mut changes = skill_changes(root, &home, run.check)?;
-    let mut audit = bridge_utility::Audit::default();
-    let old = ".runtime/keep-config/repositories.txt";
-    for (base, key) in [(root, old), (&home, "skills/.bridgepilot.lock")] {
-        let path = base.join(key);
-        if bridge_utility::absent(&path) {
-            continue;
-        }
-        let file = bridge_utility::retirement_file(&path);
-        let Some(f) = audit.checked(key, file) else {
-            continue;
-        };
-        if key == old || run.check || f.metadata()?.len() != 0 {
-            audit.review.insert(key.into(), "obsolete file".into());
-            if !run.retire.iter().any(|k| k == key) {
-                continue;
-            }
-        }
-        let bytes = bridge_utility::read_file(&path, f, LIMIT)?;
-        changes.push(Change::new(path, Some(bytes), None));
+    let mut plan = InstallPlan::default();
+    plan.files = skill_changes(root, &home, false)?;
+    let lock = "skills/.bridgepilot.lock";
+    let path = safe(&home, lock)?;
+    if read(&path, LIMIT)?.is_some_and(|bytes| bytes.is_empty()) {
+        plan.files.push(Change::new(path, Some(vec![]), None));
     }
-    let paths = SKILLS.map(|(n, _)| format!("skills/{n}/skill.md"));
-    let known = |k: &str, _: &str| {
-        k == old || k == "skills/.bridgepilot.lock" || paths.iter().any(|p| p == k)
-    };
-    changes.extend(audit.history(&home, "bridgepilot", &known)?);
-    audit.decide(run)?;
-    let files: Vec<_> = changes.iter().map(|c| json!({
-        "path":c.path,"before":c.before.as_deref().map(sha256),"after":c.after.as_deref().map(sha256)
-    })).collect();
-    let scope = (&home, &files, &audit, SKILLS.map(|(_, s)| sha256(s)));
-    let fingerprint = sha256(&serde_json::to_vec(&scope)?);
-    let bound = run.apply.as_deref().is_none_or(|s| s == fingerprint);
-    ensure!(bound, "BP plan changed");
-    let status = if changes.is_empty() && audit.empty.is_empty() {
-        "current"
-    } else if run.check || run.dry_run {
-        "planned"
-    } else {
-        let cleanup = changes.iter().any(|c| c.after.is_none()) || !audit.empty.is_empty();
-        ensure!(!cleanup || run.apply.is_some(), "preview retirements first");
-        let _lock = bridge_utility::profile_lock(&home)?;
-        for c in &changes {
-            c.verify(&c.before)?;
-            if c.before.is_some() {
-                bridge_utility::single_file(&c.path)?;
-            }
-        }
-        apply(&changes, || {
-            for c in &changes {
-                c.verify(&c.after)?;
-            }
-            skill_changes(root, &home, true)?;
-            for (path, id) in audit.empty.iter().rev() {
-                ensure!(bridge_utility::dir_id(path)? == *id, "directory changed");
-                std::fs::remove_dir(path)?;
-            }
-            Ok(())
-        })?;
-        "applied"
-    };
-    let result = json!({"status":status,"skills":SKILLS.map(|(n,_)|n),"changed":changes.len(),"skills_root":home.join("skills"),
-        "changes":files,"fingerprint":fingerprint,"backup":null,"scope":"skills","memory_check_required":true});
-    let mut out = audit.result(result, run, &changes);
-    out["review"] = json!(audit.review.keys().collect::<Vec<_>>());
-    Ok(out)
+    let paths = SKILLS.map(|(name, _)| format!("skills/{name}/skill.md"));
+    let owns = |k: &str| k == lock || paths.iter().any(|path| path == k);
+    plan.copies(&home, "bridgepilot", owns)?;
+    let scope = json!([root, bridge_utility::build_id(&[UPDATE, RELEASE])]);
+    plan.execute(&home, true, run, scope, json!([]), || Ok(()))
 }

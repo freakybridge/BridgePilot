@@ -731,42 +731,31 @@ fn check_task(name: &str, exe: &str) -> Result<bool> {
 }
 
 fn validate_task(fields: Vec<(String, String)>, exe: &str, sid: &str) -> Result<()> {
-    let mut values = BTreeMap::new();
-    let required = [
-        "trigger",
-        "action",
-        "Command",
-        "Arguments",
-        "Interval",
-        "LogonType",
-        "RunLevel",
-        "UserId",
-    ];
-    for (key, value) in fields {
-        ensure!(key != "Enabled" || value == "true", "task disabled");
-        ensure!(
-            !matches!(
-                key.as_str(),
-                "RepeatDuration" | "EndBoundary" | "WorkingDirectory"
-            ),
-            "unexpected task setting"
-        );
-        if required.contains(&key.as_str()) {
-            let prior = values.insert(key, value);
-            ensure!(prior.is_none(), "duplicate task field");
-        }
+    let required = BTreeMap::from([
+        ("trigger", "TimeTrigger"),
+        ("action", "Exec"),
+        ("Arguments", "scheduled"),
+        ("LogonType", "InteractiveToken"),
+        ("Interval", "PT15M"),
+        ("UserId", sid),
+    ]);
+    let mut seen = BTreeSet::new();
+    for (key, value) in &fields {
+        let name = key.as_str();
+        let valid = match name {
+            "Enabled" => value == "true",
+            "RepeatDuration" | "EndBoundary" | "WorkingDirectory" => false,
+            "Command" => seen.insert(name) && value.trim_matches('"').eq_ignore_ascii_case(exe),
+            "RunLevel" => seen.insert(name) && value == "LeastPrivilege",
+            _ if required.contains_key(name) => seen.insert(name) && required[name] == value,
+            _ => true,
+        };
+        ensure!(valid, "unexpected task setting: {name}");
     }
-    let get = |k: &str| values.get(k).map_or("", String::as_str);
     ensure!(
-        get("trigger") == "TimeTrigger" && get("action") == "Exec",
-        "unexpected task trigger or action"
+        seen.contains("Command") && required.keys().all(|k| seen.contains(k)),
+        "incomplete task"
     );
-    let task = get("Command").trim_matches('"').eq_ignore_ascii_case(exe)
-        && get("Arguments") == "scheduled";
-    let logon = get("LogonType") == "InteractiveToken";
-    let limited = matches!(get("RunLevel"), "" | "LeastPrivilege");
-    let valid = task && logon && limited && get("Interval") == "PT15M" && get("UserId") == sid;
-    ensure!(valid, "scheduled task differs");
     Ok(())
 }
 
@@ -816,18 +805,16 @@ fn status(dir: &Path, binding: &str, grant: Option<Grant>) -> Result<Value> {
                     && schedule["status"] == "current"
                     && tools.validate().is_ok()
                     && health.as_ref().is_some_and(|h| {
-                        matches!(
-                            h["status"].as_str(),
-                            Some(
-                                "ready"
-                                    | "noop"
-                                    | "push"
-                                    | "restore"
-                                    | "merge"
-                                    | "current"
-                                    | "registered"
-                            )
-                        )
+                        let ok = [
+                            "ready",
+                            "noop",
+                            "push",
+                            "restore",
+                            "merge",
+                            "current",
+                            "registered",
+                        ];
+                        h["status"].as_str().is_some_and(|s| ok.contains(&s))
                     });
                 "automatic"
             } else {
@@ -853,11 +840,14 @@ fn execute(action: Action) -> Result<Value> {
     } else {
         directory(&codex_home()?, false)?
     };
-    let computer = env::var("COMPUTERNAME")?;
+    use windows_sys::Win32::System::WindowsProgramming::GetComputerNameW;
+    let mut name = [0u16; 16];
+    let mut len = name.len() as u32;
+    bridge_utility::win32(unsafe { GetComputerNameW(name.as_mut_ptr(), &mut len) })?;
+    let computer = String::from_utf16(&name[..len as usize])?;
     let binding = sha256(&to_vec(&(&home, &computer))?);
     let installed = safe(&home, "bridgeforge/bin/sync_memory.exe")?;
-    let actual = exe.canonicalize()?;
-    let authorized = installed.canonicalize()? == actual;
+    let authorized = installed.canonicalize()? == exe.canonicalize()?;
     ensure!(authorized, "use the installed profile binary");
     let dir = safe(&home, "bridgeforge/memory")?;
     let config = safe(&dir, "authorization.json")?;
@@ -865,121 +855,91 @@ fn execute(action: Action) -> Result<Value> {
     if matches!(action, Action::Status) {
         return status(&dir, &binding, load(&config)?);
     }
-    let account = match &action {
-        Action::Ensure { account, .. } => account.as_deref(),
-        _ => None,
-    };
-    let explicit = matches!(
-        action,
-        Action::Enable { .. }
-            | Action::Ensure {
-                accept_share: true,
-                ..
-            }
-    );
-    if !explicit && account.is_none() {
-        ensure!(config.is_file(), "Memory sharing is not authorized");
-    }
-    let _guard = lock(&dir.join("sync.lock"))?;
-    let authorization = load::<Grant>(&config)?;
-    if let Action::Enable {
-        owner,
-        device,
-        accept_share,
-    } = action
-    {
-        let approved = accept_share && git_label(&device, 39);
-        ensure!(approved, "explicit consent and a device name required");
-        let repo_id = verify_repo(&owner, None)?;
-        if let Some(prior) = authorization {
-            let same = prior.repo_id == repo_id && prior.device == device;
-            ensure!(same, "profile already bound");
-        }
-        let grant = Grant {
-            version: 2,
-            binding,
+    let auto = matches!(action, Action::Ensure { .. });
+    let manual = matches!(action, Action::Enable { .. });
+    let (account, owner, device) = match &action {
+        Action::Ensure {
+            account,
             owner,
             device,
-            repo_id,
-            enabled: true,
-            automatic: None,
-        };
-        save(&config, &grant)?;
-        return Ok(json!({"status":"authorized","repository_id":repo_id}));
-    }
-    let first = authorization.is_none();
-    let mut grant = match (authorization, &action) {
-        (Some(g), _) => g,
-        (None, Action::Ensure { owner, device, .. }) => {
-            let owner = account
-                .or(owner.as_deref())
-                .context("missing Memory owner")?;
-            let device = device.clone().unwrap_or_else(|| {
-                if git_label(&computer, 39) {
-                    computer
-                } else {
-                    format!("PC-{}", &binding[..12])
-                }
-            });
-            ensure!(git_label(&device, 39), "invalid device");
-            let tools = Runtime::discover(account)?;
-            Grant {
-                version: 2,
-                owner: owner.into(),
-                device,
-                repo_id: verify_repo(owner, Some(&tools))?,
-                enabled: true,
-                binding: binding.clone(),
-                automatic: Some(tools),
-            }
+            ..
+        } => (account.as_deref(), owner.as_deref(), device.as_deref()),
+        Action::Enable {
+            owner,
+            device,
+            accept_share,
+        } => {
+            ensure!(*accept_share, "explicit consent required");
+            (None, Some(owner.as_str()), Some(device.as_str()))
         }
-        _ => bail!("missing authorization"),
+        _ => (None, None, None),
     };
+    let requested = account.or(owner);
+    ensure!(
+        requested.is_some() || config.is_file(),
+        "Memory sharing is not authorized"
+    );
+    let _guard = lock(&dir.join("sync.lock"))?;
+    let mut stored = load::<Grant>(&config)?;
     if matches!(action, Action::Disable) {
+        let grant = stored.as_mut().context("missing authorization")?;
         grant.enabled = false;
-        save(&config, &grant)?;
+        save(&config, grant)?;
         return Ok(json!({"status":"disabled"}));
     }
-    let valid = grant.version == 2 && grant.enabled && grant.binding == binding;
-    let device_ok = git_label(&grant.device, 39);
-    ensure!(valid && device_ok, "Memory sharing disabled or invalid");
+    let first = stored.is_none();
+    let mut grant = if let Some(g) = stored {
+        ensure!(
+            g.version == 2 && g.binding == binding,
+            "invalid device binding"
+        );
+        ensure!(g.enabled || requested.is_some(), "Memory sharing disabled");
+        let same = requested.is_none_or(|s| s.eq_ignore_ascii_case(&g.owner));
+        ensure!(
+            same && device.is_none_or(|s| s == g.device),
+            "profile already bound"
+        );
+        g
+    } else {
+        let default = git_label(&computer, 39)
+            .then_some(computer)
+            .unwrap_or_else(|| format!("PC-{}", &binding[..12]));
+        Grant {
+            version: 2,
+            binding,
+            owner: requested.context("missing owner")?.into(),
+            device: device.unwrap_or(&default).into(),
+            repo_id: 0,
+            enabled: true,
+            automatic: None,
+        }
+    };
+    ensure!(git_label(&grant.device, 39), "invalid device");
     let result = (|| {
         let hooks = read(&safe(&home, "hooks.json")?, LIMIT)?.unwrap_or_default();
         let hooks = String::from_utf8(hooks)?.to_lowercase();
         for trigger in ["bridgeforge-memory-hook", "memory-sync hook"] {
             ensure!(!hooks.contains(trigger), "retire old Memory trigger");
         }
-        if let Action::Ensure { owner, device, .. } = &action {
-            ensure!(
-                account
-                    .or(owner.as_deref())
-                    .is_none_or(|o| o.eq_ignore_ascii_case(&grant.owner))
-                    && device.as_ref().is_none_or(|d| d == &grant.device),
-                "profile already bound"
-            );
-            let existing = task(&grant.device, false)?;
-            if !first {
-                ensure!(
-                    account.is_some()
-                        || explicit
-                        || grant.automatic.is_some()
-                        || existing["status"] == "current",
-                    "automatic sync needs consent"
-                );
-                if account.is_some()
-                    || !grant
-                        .automatic
-                        .as_ref()
-                        .is_some_and(|t| t.validate().is_ok())
-                {
-                    let tools = Runtime::discover(account)?;
-                    ensure!(
-                        verify_repo(&grant.owner, Some(&tools))? == grant.repo_id,
-                        "repository identity changed"
-                    );
-                    grant.automatic = Some(tools);
-                    save(&config, &grant)?;
-                }
+        if auto || manual {
+            if auto {
+                let existing = task(&grant.device, false)?;
+                let consent = requested.is_some()
+                    || grant.automatic.is_some()
+                    || existing["status"] == "current";
+                ensure!(consent, "automatic sync needs consent");
+            }
+            let tools = auto.then(|| Runtime::discover(account)).transpose()?;
+            let id = verify_repo(&grant.owner, tools.as_ref())?;
+            ensure!(first || grant.repo_id == id, "repository identity changed");
+            grant.repo_id = id;
+            grant.automatic = tools;
+            grant.enabled = true;
+            if manual || !first {
+                save(&config, &grant)?;
+            }
+            if manual {
+                return Ok(json!({"status":"authorized","repository_id":id}));
             }
             let sync = sync(&home, &dir, &grant, &action, first)?;
             let schedule = task(&grant.device, true)?;

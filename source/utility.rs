@@ -1,4 +1,4 @@
-//! Shared filesystem and process operations. Callers own scope, policy and recovery copies.
+//! Shared filesystem and process operations. Installers share one transaction and in-memory recovery.
 use anyhow::{Context, Result, bail, ensure};
 use atomicwrites::{AllowOverwrite, AtomicFile, DisallowOverwrite};
 use serde::Serialize;
@@ -223,107 +223,61 @@ pub fn inventory(base: &Path, backup: bool) -> Result<BTreeMap<PathBuf, Vec<u8>>
     Ok(files)
 }
 
-type Owner<'a> = &'a dyn Fn(&str, &str) -> bool;
-
-fn legacy_copy(home: &Path, dir: &Path, pilot: bool, owner: Owner) -> Result<Vec<Change>> {
-    let mut files = inventory(dir, true)?;
-    let receipt = dir.join("restore.json");
-    let data = files.remove(&receipt).context("missing restore.json")?;
-    let doc: Value = serde_json::from_slice(&data)?;
-    let mut expected = BTreeMap::new();
-    let name = dir.file_name().unwrap().to_str().context("backup name")?;
-    let suffix = name.strip_prefix("backup-").context("not backup")?;
+// Only remove complete recovery sets. Never interpret a receipt as a destination.
+fn old_copy(
+    home: &Path,
+    dir: &Path,
+    pilot: bool,
+    owned: &impl Fn(&str) -> bool,
+) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     let hex = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
-    let records = if pilot {
-        ensure!(hex(suffix), "bad BP identifier");
-        &doc
-    } else {
-        let valid = suffix.len() == 6 && suffix.bytes().all(|b| b.is_ascii_alphanumeric());
-        let hash = doc["fingerprint"].as_str().unwrap_or("");
-        ensure!(valid && hex(hash), "bad BF identifier");
-        &doc["changes"]
+    let suffix = dir.file_name().unwrap().to_string_lossy();
+    let id = &suffix[7..];
+    let short = id.len() == 6 && id.bytes().all(|b| b.is_ascii_alphanumeric());
+    ensure!(if pilot { hex(id) } else { short }, "unknown backup name");
+    let files = inventory(dir, true)?;
+    let receipt = dir.join("restore.json");
+    let bytes = files.get(&receipt).context("missing restore.json")?;
+    let doc: Value = serde_json::from_slice(bytes)?;
+    let mut expected = BTreeMap::new();
+    let mut add = |key: String, row: &Value| -> Result<()> {
+        ensure!(owned(&key), "unrecognized backup path");
+        let before = row.get("before").context("invalid backup entry")?;
+        if before.is_null() {
+            ensure!(row["after"].as_str().is_some_and(hex), "invalid creation");
+        } else {
+            expected.insert(key, before.clone());
+        }
+        Ok(())
     };
-    let rows = records.as_array().context("invalid changes")?;
-    let base = std::env::current_dir()?.canonicalize()?;
-    for c in rows {
-        let p = Path::new(c["path"].as_str().context("missing path")?);
-        let local = || p.strip_prefix(home).or_else(|_| p.strip_prefix(&base));
-        let rel = if pilot { local()? } else { p };
-        let key = slash(rel)?.to_lowercase();
-        let row = if pilot { c } else { &doc["files"][&key] };
-        let id = row["id"].as_str().unwrap_or("");
-        ensure!(owner(&key, id), "unrecognized backup file");
-        let before = row.get("before").context("missing before")?;
-        let after = row.get("after").context("missing after")?;
-        let write = after.as_str().is_some_and(hex);
-        ensure!(write || after.is_null(), "bad digest");
-        let action = match (before.is_null(), write) {
-            (true, true) => "create",
-            (false, true) => "replace",
-            (false, false) => "retire",
-            _ => bail!("empty entry"),
-        };
-        ensure!(pilot || c["action"] == action, "action mismatch");
-        let unique = expected.insert(key, before).is_none();
-        ensure!(unique, "duplicate entry");
-    }
-    let count = doc["files"].as_object().map_or(0, |m| m.len());
-    ensure!(pilot || count == rows.len(), "unmatched files");
-    let mut changes = Vec::new();
-    expected.retain(|_, v| !v.is_null());
-    ensure!(!expected.is_empty(), "empty receipt");
-    for (path, bytes) in files {
-        let key = slash(path.strip_prefix(dir)?)?.to_lowercase();
-        let hash = expected.remove(&key).context("extra file")?;
-        ensure!(hash == &sha256(&bytes), "modified backup");
-        changes.push(Change::new(path, Some(bytes), None));
-    }
-    ensure!(expected.is_empty(), "backup incomplete");
-    changes.push(Change::new(receipt, Some(data), None));
-    Ok(changes)
-}
-
-impl Audit {
-    pub fn checked<T>(&mut self, key: &str, result: Result<T>) -> Option<T> {
-        let fail = |e: anyhow::Error| self.blocked.insert(key.into(), e.to_string());
-        result.map_err(fail).ok()
-    }
-    pub fn history(&mut self, home: &Path, owner: &str, known: Owner) -> Result<Vec<Change>> {
-        let mut changes = Vec::new();
-        let base = safe(home, owner)?;
-        if !base.try_exists()? {
-            return Ok(changes);
+    if pilot {
+        let base = std::env::current_dir()?.canonicalize()?;
+        let rows = doc.as_array().context("invalid BP receipt")?;
+        ensure!(!rows.is_empty(), "empty receipt");
+        for row in rows {
+            let path = Path::new(row["path"].as_str().context("missing path")?);
+            let rel = path
+                .strip_prefix(home)
+                .or_else(|_| path.strip_prefix(&base))?;
+            add(slash(rel)?.to_lowercase(), row)?;
         }
-        let mut clean = true;
-        for child in fs::read_dir(&base)? {
-            let path = child?.path();
-            let leaf = path.file_name().unwrap().to_string_lossy();
-            let key = format!("{owner}/{leaf}");
-            if leaf == "install.lock" {
-                let bytes = read_file(&path, retirement_file(&path)?, 0)?;
-                changes.push(Change::new(path, Some(bytes), None));
-            } else if leaf.starts_with("backup-") {
-                let batch = legacy_copy(home, &path, owner == "bridgepilot", known);
-                let files = self.checked(&key, batch);
-                clean &= files.is_some();
-                changes.extend(files.into_iter().flatten());
-            } else {
-                self.kept.insert(key, "unclaimed entry".into());
-                clean = false;
-            }
+    } else {
+        let entries = doc["files"].as_object().context("invalid BF receipt")?;
+        let valid = doc["fingerprint"].as_str().is_some_and(hex);
+        ensure!(valid && !entries.is_empty(), "invalid backup");
+        for (key, row) in entries {
+            add(key.to_lowercase(), row)?;
         }
-        changes.sort_by(|a, b| a.path.cmp(&b.path));
-        for c in &changes {
-            let parents = c.path.ancestors().skip(1).take_while(|p| *p != base);
-            for p in parents {
-                self.empty.entry(p.into()).or_insert(dir_id(p)?);
-            }
-        }
-        if clean {
-            self.empty.insert(base.clone(), dir_id(&base)?);
-        }
-        Ok(changes)
     }
+    ensure!(expected.len() + 1 == files.len(), "backup content mismatch");
+    for (path, data) in &files {
+        if path != &receipt {
+            let key = slash(path.strip_prefix(dir)?)?.to_lowercase();
+            let hash = json!(sha256(data));
+            ensure!(expected.remove(&key) == Some(hash), "edited backup");
+        }
+    }
+    Ok(files)
 }
 
 pub fn task_command() -> Result<Command> {
@@ -377,18 +331,14 @@ pub fn task_fields(name: &str) -> Result<Option<Vec<(String, String)>>> {
                 if key == "Duration" && repetition {
                     key = "RepeatDuration".into();
                 }
-                if key.ends_with("Trigger")
-                    || matches!(
-                        key.as_str(),
-                        "Exec" | "ComHandler" | "SendEmail" | "ShowMessage"
-                    )
-                {
-                    let group = if key.ends_with("Trigger") {
-                        "trigger"
-                    } else {
-                        "action"
-                    };
-                    fields.push((group.into(), key.clone()));
+                match key.as_str() {
+                    name if name.ends_with("Trigger") => {
+                        fields.push(("trigger".into(), key.clone()))
+                    }
+                    "Exec" | "ComHandler" | "SendEmail" | "ShowMessage" => {
+                        fields.push(("action".into(), key.clone()))
+                    }
+                    _ => (),
                 }
             }
             XmlEvent::EndElement { name } => {
@@ -407,20 +357,18 @@ pub fn task_fields(name: &str) -> Result<Option<Vec<(String, String)>>> {
 
 #[derive(clap::Args)]
 pub struct Run {
-    #[arg(long, conflicts_with_all=["dry_run","apply","retire","preserve"])]
+    #[arg(long, conflicts_with_all=["dry_run","apply","update"])]
     pub check: bool,
-    #[arg(long, conflicts_with = "apply")]
+    #[arg(long, conflicts_with_all=["apply","update"])]
     pub dry_run: bool,
-    #[arg(long)]
+    #[arg(long, conflicts_with = "update")]
     pub apply: Option<String>,
     #[arg(long)]
-    pub retire: Vec<String>,
-    #[arg(long)]
-    pub preserve: Vec<String>,
+    pub update: bool,
 }
 
 pub fn report(result: Result<Value>, check: bool) -> Result<()> {
-    let failed = json!({"status":"failed","install_status":"failed","cleanup_status":"failed"});
+    let failed = json!({"status":"failed"});
     let out = result.inspect_err(|_| println!("{failed}"))?;
     println!("{out}");
     ensure!(out["status"] != "blocked", "unrecognized files preserved");
@@ -428,51 +376,114 @@ pub fn report(result: Result<Value>, check: bool) -> Result<()> {
     Ok(())
 }
 
-#[derive(Default, serde::Serialize)]
-pub struct Audit {
-    pub empty: BTreeMap<PathBuf, ((u32, u64), u64)>,
-    pub kept: BTreeMap<String, String>,
-    pub blocked: BTreeMap<String, String>,
-    pub review: BTreeMap<String, String>,
+#[derive(Default)]
+pub struct InstallPlan {
+    pub files: Vec<Change>,
+    pub kept: BTreeMap<PathBuf, String>,
+    pub gaps: Vec<String>,
+    pub empty: BTreeMap<PathBuf, (Id, u64)>,
 }
 
-impl Audit {
-    pub fn decide(&mut self, run: &Run) -> Result<()> {
-        for key in run.retire.iter().chain(&run.preserve) {
-            let found = self.review.remove(key).is_some();
-            ensure!(found, "invalid or duplicate choice: {key}");
+impl InstallPlan {
+    pub fn copies(&mut self, home: &Path, key: &str, owned: impl Fn(&str) -> bool) -> Result<()> {
+        let base = safe(home, key)?;
+        if !base.try_exists()? {
+            return Ok(());
         }
-        let kept = run.preserve.iter().map(|k| (k.clone(), "user".into()));
-        self.kept.extend(kept);
+        for entry in fs::read_dir(&base)? {
+            let entry = entry?;
+            if !entry.file_name().to_string_lossy().starts_with("backup-") {
+                continue;
+            }
+            let path = entry.path();
+            match old_copy(home, &path, key == "bridgepilot", &owned) {
+                Ok(files) => self.retire(&path, files)?,
+                Err(e) => {
+                    self.kept.insert(path, e.to_string());
+                }
+            }
+        }
         Ok(())
     }
-    pub fn result(&self, mut out: Value, run: &Run, changes: &[Change]) -> Value {
-        let status = &out["status"];
-        let mut writes = changes.iter().filter(|c| c.after.is_some());
-        let replace = writes.clone().any(|c| c.before.is_some());
-        let prune = !self.empty.is_empty() || out["moves"][0]["link"] == true;
-        let retired = prune || changes.iter().any(|c| c.after.is_none());
-        let install = match status.as_str() {
-            Some("blocked") => "blocked",
-            _ if writes.next().is_none() => "current",
-            Some("planned") => "update_required",
-            _ if replace => "updated",
-            _ => "installed",
+
+    pub fn retire(&mut self, base: &Path, files: BTreeMap<PathBuf, Vec<u8>>) -> Result<()> {
+        for (p, data) in files {
+            for dir in p.ancestors().skip(1).take_while(|d| d.starts_with(base)) {
+                self.empty.insert(dir.to_owned(), dir_id(dir)?);
+            }
+            self.files.push(Change::new(p, Some(data), None));
+        }
+        Ok(())
+    }
+
+    pub fn execute(
+        self,
+        root: &Path,
+        profile: bool,
+        run: &Run,
+        scope: Value,
+        moves: Value,
+        finish: impl FnOnce() -> Result<()>,
+    ) -> Result<Value> {
+        let mut input = BTreeMap::new();
+        let mut items = Vec::new();
+        for c in &self.files {
+            let digest = |data: &Option<Vec<u8>>| data.as_deref().map(sha256);
+            let old = input.insert(&c.path, (digest(&c.before), digest(&c.after)));
+            ensure!(old.is_none(), "duplicate target");
+            if c.before != c.after {
+                let action = match (c.before.is_some(), c.after.is_some()) {
+                    (_, false) => "retire",
+                    (false, _) => "create",
+                    _ => "replace",
+                };
+                items.push(json!({"path":slash(c.path.strip_prefix(root).unwrap_or(&c.path))?,"action":action}));
+            }
+        }
+        let states = (root, scope, input, &self.empty, &moves, &self.gaps);
+        let fingerprint = sha256(&serde_json::to_vec(&states)?);
+        if let Some(pin) = &run.apply {
+            ensure!(pin == &fingerprint, "stale plan");
+        }
+        let status = if !self.gaps.is_empty() {
+            "blocked"
+        } else if items.is_empty() && self.empty.is_empty() && moves == json!([]) {
+            "current"
+        } else if !run.update && run.apply.is_none() {
+            "planned"
+        } else {
+            let _lock = if profile {
+                profile_lock(root)?
+            } else {
+                lock(&safe(root, ".runtime/bridgeforge/install/install.lock")?)?
+            };
+            for c in &self.files {
+                c.verify(&c.before)?;
+                if c.before.is_some() && c.before != c.after {
+                    single_file(&c.path)?;
+                }
+            }
+            let mut removed = Vec::new();
+            let result = apply(&self.files, || {
+                for (dir, id) in self.empty.iter().rev() {
+                    ensure!(dir_id(dir)? == *id, "changed directory");
+                    fs::remove_dir(dir)?;
+                    removed.push(dir);
+                }
+                finish()
+            });
+            if result.is_err() {
+                for path in removed.into_iter().rev() {
+                    directory(path, true)?;
+                }
+            }
+            result?;
+            "applied"
         };
-        let pending = !self.review.is_empty() || !self.blocked.is_empty() || status == "blocked";
-        let cleanup = match (pending, retired, status.as_str()) {
-            (true, _, _) | (_, true, Some("planned")) => "pending",
-            (_, false, _) if run.preserve.is_empty() => "clean",
-            _ => "completed",
-        };
-        out["install_status"] = json!(install);
-        out["cleanup_status"] = json!(cleanup);
-        out["empty"] = json!(self.empty.keys().collect::<Vec<_>>());
-        out["approved"] = json!(run.retire);
-        out["kept"] = json!(self.kept);
-        out["review"] = json!(self.review);
-        out["blocked"] = json!(self.blocked);
-        out
+        Ok(
+            json!({"root":root,"status":status,"fingerprint":fingerprint,"changes":items,
+            "moves":moves,"gaps":self.gaps,"kept":self.kept,"empty":self.empty.keys().collect::<Vec<_>>()}),
+        )
     }
 }
 
@@ -771,9 +782,9 @@ impl Change {
 // Never roll back over a concurrent writer. Report every failed restore.
 pub fn apply(changes: &[Change], check: impl FnOnce() -> Result<()>) -> Result<()> {
     let mut created = Vec::new();
-    let mut written = 0;
+    let mut written = Vec::new();
     let result = (|| {
-        for c in changes {
+        for c in changes.iter().filter(|c| c.before != c.after) {
             let mut parents = Vec::new();
             for p in c.path.ancestors().skip(1) {
                 if c.before.is_some() || p.try_exists()? {
@@ -786,14 +797,16 @@ pub fn apply(changes: &[Change], check: impl FnOnce() -> Result<()>) -> Result<(
                 created.push(parent);
             }
             c.set(&c.before, &c.after)?;
-            written += 1;
+            written.push(c);
+        }
+        for c in changes {
             c.verify(&c.after)?;
         }
         check()
     })();
     if let Err(e) = result {
         let mut failures = Vec::new();
-        for c in changes[..written].iter().rev() {
+        for c in written.into_iter().rev() {
             if let Err(err) = c.set(&c.after, &c.before).and_then(|_| c.verify(&c.before)) {
                 failures.push(format!("{}: {err}", c.path.display()));
             }
@@ -926,7 +939,21 @@ pub fn tool_identity(manifest: &[u8], code: &[u8]) -> String {
     format!("{} {workspace}", build_id(&[manifest, code]))
 }
 
-// Only at CLI startup, before opening a project, lock or transaction.
+pub fn verified_tool(source: &Path, name: &str) -> Result<Vec<u8>> {
+    let exe = std::env::current_exe()?.with_file_name(format!("{name}.exe"));
+    let input = |key: &str| read(&safe(source, key)?, 1 << 20)?.context("missing BF source");
+    let manifest = input("source/forge/Cargo.toml")?;
+    let code = input(&format!("source/forge/tools/{name}.rs"))?;
+    let bytes = read(&exe, 128 << 20)?.context("missing BF tool")?;
+    let identity = checked(Command::new(&exe).arg("--identity"), &[], 10)?;
+    ensure!(
+        output_line(identity)? == tool_identity(&manifest, &code),
+        "rebuild {name}"
+    );
+    verify_bytes(&exe, Some(&bytes))?;
+    Ok(bytes)
+}
+
 pub fn exit_on_identity(manifest: &[u8], code: &[u8]) {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--identity")) {
         println!("{}", tool_identity(manifest, code));

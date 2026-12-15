@@ -25,63 +25,31 @@ if ($LASTEXITCODE -ne 0) { throw 'BF build failed' }
 
 ## BF 项目安装和升级
 
-1. 先确认目标是单独的正式 Git 根。全新项目按授权先创建仓库。确认项目名称、代码目录、原生版本、构建和发布依据。在项目自己的 INSTALL.md 记录实际命令。初始化业务工程和迁移特殊资料由 Agent 按授权完成。下列命令均在 BF 源码根执行。
-2. 运行预览。输出的 `changes` 列出创建、替换和退役，`gaps` 列出不能自动处置的文件。同时查看 `review`、`kept`、`blocked` 和 `empty`，按[历史资产处理](#历史资产处理)核实。只要求预览时止于此。
+从已核实的 BF 源码根运行。先确认项目授权、真实 Git 根、AGENTS、INSTALL 及配置。首次接入仅创建缺失的文档种子。已有项目文档、业务 Hook、私有 Skill 和 AGENTS 项目区保持原样。公共区及明确受管文件即使改过也会被覆盖。
 
 ```powershell
 $project = 'D:\Work\Example'
-$plan = & .\.build\bridgeforge\cargo\release\install.exe --project $project --dry-run | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $plan.gaps.Count) { throw 'Review project gaps first' }
-$plan.changes
+& .\.build\bridgeforge\cargo\release\install.exe --project $project --update
+if ($LASTEXITCODE) { throw 'Review project installation' }
 ```
 
-3. 已有项目安装或升级授权且已核实预览时，使用同一来源、目标和预览指纹。
+每个根重复传一次 `--project`。安装器核实同批工具后顺序执行，逐行返回各仓结果。单项失败不撤销其他项目的成功结果，最终退出码非零。未传写入选项时只预览。需要先审后写时，对单仓执行以下命令。
 
 ```powershell
+$plan = & .\.build\bridgeforge\cargo\release\install.exe --project $project --dry-run | ConvertFrom-Json
+if ($LASTEXITCODE -or $plan.gaps.Count) { throw 'Inspect gaps' }
+$plan.changes
+$plan.moves
+$plan.kept
 & .\.build\bridgeforge\cargo\release\install.exe --project $project --apply $plan.fingerprint
-if ($LASTEXITCODE -ne 0) { throw 'Check backup and local state' }
-& .\.build\bridgeforge\cargo\release\install.exe --project $project --check
+if ($LASTEXITCODE) { throw 'Project install failed' }
 ```
 
-4. 打开新 Codex 会话确认项目指令、Skill 来源和 Hook 注册。公共工具位于 `.deps/bridgeforge/bin/`，不复制工厂或 Rust 工具源码。换机或干净克隆后再次执行升级以恢复未纳入 Git 的成品。业务 Hook、Skill、源码、文档及 AGENTS 项目区归项目所有。确认本机完整安装时也执行[个人环境](#bf-个人环境)步骤，该步骤每台电脑执行一次。
-5. 旧项目首次升级会按已核实摘要退役公共源码副本及旧公共入口。有旧运行资料时先看[旧版运行目录升级](#旧版运行目录升级)。新旧目标并存、额外 JSON、同名私有文件或未知修改先保留并解决来源。项目独有的原生发布声明保留，切换到项目自己的 Git、版本和构建流程。清单之外的 Git Hook、业务注册和项目资产保持原位。
-6. 使用 `$cleanup preview` 复核成品和调用链。运行目录首层只保留用户指定的 `keep-` 项，`.deps/` 全部保留，`.build/` 需要明确列出当前成品。执行清理前先安全保存仍要使用的升级备份。
+正常升级在进程内核验结果。独立复核用 `--check` 替代写入参数，无需安装变更时返回零。预览和检查不写入、不构建。项目工具和摘要位于 `.deps/bridgeforge/bin/`。
 
 ## 历史资产处理
 
-适用于 BF 的 `--project`、`--user` 和 `--factory`，每个目标独立预览和应用，同版本也检查。BP 私有入口和旧清单由下文的 BP 安装命令处理。升级不调用普通 `cleanup`。
-
-1. 升级默认清理已淘汰的骨架资产，无须额外开关。CLI 只在当前安装范围内核对[退役清单](source/forge/installer/assets.toml)中的指定路径及原版摘要。BF 的 `changes` 中，`action=retire` 是删除清单，`reason=obsolete` 表示已淘汰原版，`reason=approved` 表示本次明确同意退役。另见 `empty` 中安排移除的空目录。
-2. 原版自动退役，修改过或无法确认原版的候选进入 `review`。只问“退役 / 保留”，未答保留并报告待处理，下次升级重新判断。匹配历史文本时兼容 UTF-8 有无 BOM 和 LF、CRLF 换行，写入前仍核对原始字节。不能仅凭 `settings.json` 这样的通用文件名认定归属。当前骨架、未登记的个人文件和原生 Memory 不参与退役。占用、链接等受阻项列在 `blocked`，不得强行删除。
-3. 清理不分析调用关系。外部脚本或旧会话若仍调用已淘汰的文件，升级后可能找不到原路径。安装器不代改外部调用，旧参数 `--references-reviewed` 不影响清单。普通清理的进程保护、Memory 的计划任务管理和安装时对现行 Hook 的合并校验保持不变。
-4. 选择标识是 `review` 返回的相对路径。仅原样逐项传入 `--retire` 或 `--preserve`，现存的配对程序和收据一起选择。加上选择重新预览，核对 `evidence`、批准项、变化和最新指纹。下面的例子仅适用于预览已列出对应路径，且用户已明确选择退役的情形。
-
-```powershell
-$target = @('--project', $project)
-$before = & .\.build\bridgeforge\cargo\release\install.exe @target --dry-run | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Review project gaps first' }
-$before.review
-$old = '.runtime/bridgeforge-codex/release-preparation/old.txt'
-if ($old -cnotin $before.review.PSObject.Properties.Name) { throw 'No such pending item' }
-$choice = @('--retire', $old)
-$after = & .\.build\bridgeforge\cargo\release\install.exe @target @choice --dry-run | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $before.evidence -ne $after.evidence) { throw 'Review changed inputs' }
-$after.changes
-$after.approved
-```
-
-5. 核对上一步结果后执行应用。没有人工决定时省略选择参数，使用此次无选择预览的指纹。最终检查去掉已消费的选择，保留其他参数。
-
-```powershell
-& .\.build\bridgeforge\cargo\release\install.exe @target @choice --apply $after.fingerprint
-if ($LASTEXITCODE -ne 0) { throw 'Check recovery before continuing' }
-& .\.build\bridgeforge\cargo\release\install.exe @target --check
-if ($LASTEXITCODE -ne 0) { throw 'Target not current' }
-```
-
-6. 分开报告安装和清理。安装看 `install_status`，清理看 `cleanup_status`。后者的 `clean` 表示无需处理，`completed` 表示本次处理完毕，`pending` 可能仍有待执行、未答或受阻项，`failed` 表示执行失败。先核对退出码及 `gaps`，不能只看 `current`。通过 `changes`、`empty` 和 `approved` 区分自动与批准的退役。`--check` 不带本次选择，会重新列出保留项，同批按应用结果汇报。发现新增问题或旧目录再生要报告，不循环删除。
-
-升级保留决定不改变普通 `$cleanup` 的范围。它会清除新旧 `.runtime/` 骨架运行产物，包括已结束事务的恢复副本。需要继续留存的资料先由用户安排保存。工具与安装依据由受管文件、原生清单和工具摘要提供，清空后无须手工补回旧锁、目录或备份。运行中的事务应先完成或恢复。
+自动清除明确属于骨架的旧文件、旧安装副本及登记的失效联接。不再维护现行文件的历史版本，不接受 `--retire` 和 `--preserve`。共享路径上的旧文件只用冻结的识别摘要确认归属。混有私人文件或归属不清的副本保留并报告 `kept`。检查额外 JSON、损坏的公共区边界和路径冲突，不能手工强删。
 
 ## 旧版运行目录升级
 
@@ -93,53 +61,21 @@ if ($LASTEXITCODE -ne 0) { throw 'Target not current' }
 & .\.build\bridgeforge\cargo\release\install.exe --project $project --migrate-runtime --dry-run
 ```
 
-下游有旧目录但未选择迁移时会报告缺口。工厂的 `--factory` 默认只同步自用骨架，额外选择迁移才会处理本机资料。安装器最后才在同一父目录中改名，保留原文件和空目录。迁移失败时按原目录身份尝试回退。中断后以恢复清单和真实目录身份为准，禁止合并同名目录或覆盖新产生的数据。
+下游有旧目录但未选择迁移时会报告缺口。工厂的 `--factory` 默认只同步自用骨架，额外选择迁移才会处理本机资料。安装器最后才在同一父目录中改名，保留原文件和空目录。迁移失败时按原目录身份尝试回退。中断后核实目录身份和内容，禁止合并同名目录或覆盖新产生的数据。
 
 ## BF 个人环境
 
-BP 升级每批维护一次当前用户的个人环境，包括指定单个项目时。目标为 `CODEX_HOME`，未设置时为 `%USERPROFILE%\.codex`。除补装或更新 `bridgeforge/bin/sync_memory.exe` 和摘要外，BP 还用 [个人偏好模板](source/forge/installer/user-agents.md) 统一用户级 `AGENTS.md`。缺失时创建，内容一致时不重写。**空文件和自定义内容都会被整份覆盖，不留副本。** 如需长期统一调整风格，请修改模板。
-
-以下为 BP 使用的命令。只读预览止于第一步。单独使用 BF 且希望保留已有偏好时，在三步中都省略 `--replace-preferences`。只升级项目骨架时使用 `--project`。
-
-```powershell
-$userPlan = & .\.build\bridgeforge\cargo\release\install.exe --user --replace-preferences --dry-run | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $userPlan.gaps.Count) { throw 'Review profile gaps first' }
-$userPlan.changes
-```
-
-核对目标、删除清单及[用户级恢复限制](#恢复与换机)后继续。
-
-```powershell
-& .\.build\bridgeforge\cargo\release\install.exe --user --replace-preferences --apply $userPlan.fingerprint
-if ($LASTEXITCODE -ne 0) { throw 'User install failed' }
-& .\.build\bridgeforge\cargo\release\install.exe --user --replace-preferences --check
-```
-
-按[历史资产处理](#历史资产处理)核对删除清单。个人环境检查失败时停止依赖操作。单独安装 BF 到此结束。**BP 安装和升级还要执行下一节，每台电脑每批一次。** 不从旧版总管迁移授权，不改业务 Hook。
+独立 BF 安装不启动共享。使用 `& .\.build\bridgeforge\cargo\release\install.exe --user --update` 安装用户级工具、摘要及缺失的偏好。默认保留已有偏好。加 `--replace-preferences` 时用[个人偏好模板](source/forge/installer/user-agents.md)完整覆盖用户根 AGENTS.md，包括空文件及个人修改。正式 BP 升级固定采用覆盖策略。
 
 ### 开启共享
 
 **BP 首次安装和升级均自动开启共享，无需逐台确认。** 新设备使用 Git 和已登录 `freakybridge` 的 GitHub CLI，将 `memories/` 和 `memories_v2/` 中的[可共享文件](doc/0_architecture/design/codex-native-memory-sync.md#范围和授权)与私有仓库 `freakybridge/bridgeforge-codex-memories` 的 main 分支双向同步。文件可能包含工作资料。先核对没有旧 worker、用户 Hook 或第三方程序同时同步这些目录。请勿把凭据写进参数或仓库。
 
-在已核实的专用源码根运行下列预览。程序核对 BP Skill、BF 同批成品、安装摘要与构建身份。只读预览和检查不联网、不写入，不能证明远端可用。
+首次、无变化升级、只指定一个项目及无下游时均执行。主动关闭后后台任务不会自行恢复授权。**下一次 BP 安装或升级会重新开启共享。** 暂不希望共享时只使用独立 BF。
 
-```powershell
-& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory --dry-run
-if ($LASTEXITCODE) { throw 'Memory preview failed' }
-```
+BP 校验 GitHub 登录、仓库身份、私有性、写权限、设备绑定和任务，立即双向同步，成功后复用或补建每 15 分钟的任务。身份不符不换仓，任务异常不覆盖。新设备名冲突时可明确指定 `memory --owner freakybridge --accept-share --device PC02`。已绑定其他账号时核实原授权和来源。
 
-正常安装或升级时，除已主动关闭的设备外，每批执行一次以下命令。只读请求到预览为止。
-
-```powershell
-& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory
-if ($LASTEXITCODE) { throw 'Memory setup failed' }
-```
-
-1. 新设备、旧版从未配置及仅手动同步的设备自动校验账号、仓库身份、私有性和写权限。账号不符、仓库缺失或不可写时停止共享，不建仓、不切换目标。设备名默认取计算机名，格式不符时自动派生。重名时可通过 `memory --owner freakybridge --accept-share --device PC02` 指定唯一标识。
-2. 同步成功后自动注册或复用每 15 分钟的计划任务。已有自动绑定沿用原仓库，任务丢失时补建。工具记录 Git 和 gh 的绝对路径，失效时由升级重新查找。同名任务配置不符、设备绑定异常或旧触发器仍在时停止并核对。
-3. `disabled` 保持关闭。用户主动撤回后，只有明确要求恢复时才用下方 BF 的 `enable` 恢复原绑定。更换仓库或扩大共享范围需另获授权。
-
-检查退出码。失败时保留现场，冲突按下文处理后重跑 `& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory`。最后执行 `& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory --check`，仅退出码为零且 `ready=true` 表示同步已核实、任务配置已就绪。`memory.state.last_scheduled` 是最近一次后台入口成功时间（Unix 秒），为空表示尚无成功记录。安装完成时无需等待下一个周期，不能将任务注册当作后台已运行。未就绪时分别报告安装结果与共享状态。
+从个人专用源码根执行 `& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe memory --dry-run` 查看状态。单独修复共享时去掉 `--dry-run`。只读复查用 `memory --check`。退出码为零且 `ready=true` 表示同步及任务就绪。`memory.state.last_scheduled` 是上次后台成功时间（Unix 秒），空值表示尚无成功记录。
 
 **单独使用 BF 或处理冲突**时，先切到已核实的 Codex 用户目录。以下手动启用步骤供单独使用 BF 的用户执行，BP 已授权设备不要重复执行。
 
@@ -161,33 +97,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Memory sync failed' }
 
 ## 工厂自用
 
-开发仓库只用 `--factory`，禁止 `--project` 指回本仓。先按[准备 BF](#准备-bf)构建，然后分步执行预览、已授权的应用和只读核验。与下游共用模板，工具部署在 `.build/bridgeforge/bin/`。不安装个人入口，不执行 Memory 同步。
+开发仓只用 `--factory`。在仓库根锁定构建后运行 `& .\.build\bridgeforge\cargo\release\install.exe --factory --update`，需要独立核验时改用 `--check`。要绑定预览时按项目安装示例将 `--project $project` 改为 `--factory`。工具在 `.build/bridgeforge/bin/`。工厂不会安装个人入口或执行共享。
 
-```powershell
-$plan = & .\.build\bridgeforge\cargo\release\install.exe --factory --dry-run | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $plan.gaps.Count) { throw 'Review factory gaps first' }
-$plan.changes
-```
-
-```powershell
-& .\.build\bridgeforge\cargo\release\install.exe --factory --apply $plan.fingerprint
-if ($LASTEXITCODE -ne 0) { throw 'Factory update failed' }
-& .\.build\bridgeforge\cargo\release\install.exe --factory --check
-```
-
-预览与检查不写入。内容一致时即使传 `--apply` 也不创建锁或新备份。`--check` 对缺少、漂移或不明确的目标返回非零。`tools.sha256` 只保存已装程序摘要，用于识别本机成品。不能把相同文件名当作相同来源。用摘要核对 `guard_writes.exe` 后，`--identity` 输出构建指纹及采用的 BP 版本，供下游核对组合版本的第四段。
+`tools.sha256` 保存当前工具摘要。核对实际 SHA-256 后执行 `guard_writes.exe --identity` 获取构建身份和采用的 BP 版本。
 
 ## 恢复与换机
 
-**用户级安装完成后不保存恢复副本。** BP 私有 Skill 和 BF 用户级工具更新时，仅在内存中保存本次写入前的内容。命令执行失败会尝试回滚，外部并发改动不会被旧内容覆盖。成功后不能通过安装器撤销。进程被强制终止或断电会丢失内存中的回滚数据，应重新预览并核对差异。用户级 `backup` 为 `null`。此规则不改变 Memory 共享自己的冲突处理与恢复数据。
+不再生成安装备份或恢复清单。命令失败按本次写集在内存中逆序回滚，检查报错中的未恢复项。断电或强制中断后核对项目资料和迁移目录，重新运行安装。旧 `restore.json` 仅用于识别旧安装副本。Memory 的数据备份和冲突副本独立保留。
 
-- BP 处理 `bridgepilot/`，BF 处理 `bridgeforge/install/`。两者按各自的恢复清单、登记路径和文件摘要核验历史安装副本，退役符合条件的副本、空闲旧安装锁和可确认的空目录。缺件、混入其他文件、修改、联接和占用会阻止相应操作。新安装在 `bridgeforge/` 内使用关闭时删除的临时锁。
-- 默认用户目录为 `%USERPROFILE%\.codex` 时，BF 还检查主目录的 `.bridgeforge-codex`、`bridgeforge-source`、`.bridgeforge-source`。主目录项在删除清单和选择中以 `~/` 开头。仓库及未确认归属的文件不会自动删除。自定义 `CODEX_HOME` 时不扩展到其父目录。现行专用检出 `bridgeforge/source/` 与 `bridgeforge/bin/`、`bridgeforge/memory/` 分开保护。
-- 通用的 `bin`、`scripts`、`.cache` 和 `backups` 仅在能核实旧资产且清理后为空时退役。`moves` 中 `link=true` 表示登记过的失效目录联接。只移除联接本身，不遍历目标。目标仍存在、目标无法核实或临时路径冲突时保留并报告。
-
-**项目和工厂安装**在写入前将被替换和删除的文件及 `restore.json` 保存到目标的 `.runtime/bridgeforge/install/backup-*`。命令失败先读回状态，核对自动回滚是否完整。若进程中断，用该次备份中的文件路径、改前和改后哈希逐个比对。只有仍等于该次写入结果的文件才可在授权后还原，创建项只删除本次创建且未再变动的文件。遇到并发改动保留现场。不要整体回滚 Git、覆盖其他用户文件或修改权限。
-
-换机从已核实源码重新安装所需组件。恢复自有配置，在本机 Codex 中打开目标项目，逐仓预览后补齐本地工具。个人 Memory 共享须重新核对仓库、设备、授权和本机任务。旧版的项目管理、调度和用户档案不自动导入。
+换机时在每台电脑分别核实用户环境，按下文安装 BP。重新从原生项目列表识别项目，恢复本机依赖和项目自有配置，不复制旧设备的共享授权。
 
 ## BP 批量维护
 
@@ -195,7 +113,7 @@ BP 使用两个私有 Skill。批量工作从允许访问这批项目的主对�
 
 ### 安装和恢复
 
-1. 如果使用过旧版总管，先核对在途任务。新版本不接管旧任务、数据库、心跳或安装目录。先经用户授权备份并移出旧用户级 `bridgepilot`、`bridgepilot-update`、`bridgepilot-git-sync`、`bridgepilot-cleanup` Skill 目录，逐个核对确属旧版再操作。保留原始资料。不要把旧版与新版同时当作有效入口。
+1. 排除仍在运行的旧总管、重复的共享入口及冲突安装。仅对明确属于骨架的资产应用更新。
 2. 用户根取 `CODEX_HOME`，未设置时取 `%USERPROFILE%\.codex`。唯一专用源码根是用户根下的 `bridgeforge\source`。从已安装的新版 `$bridgepilot-update` 正常升级时，入口会在源码缺失时引导 Git 重建，无需先还原旧检出。全新安装或旧 Skill 无法启动时，从其他仓库之外的 PowerShell 运行以下步骤。只读预览不执行此段。
 
 ```powershell
@@ -239,63 +157,32 @@ if ($LASTEXITCODE -or $revision -ne (git rev-parse HEAD)) { throw 'Cannot fast-f
 
 拒绝路径中的联接、符号链接和冲突文件。禁止将其他源码仓库、分叉、存在本地修改或来源不明的目录当作可覆盖的安装路径。如果克隆被中断，保留现场并报告。不要 reset、stash、手工清空或回退到用户主目录重新克隆。
 
-3. 固定本轮完整提交并核对 `HEAD` 等于 `origin/main`。首次构建可由 Cargo 按锁文件下载缺少的依赖。每条命令失败都要停止，不能沿用旧程序。
+
+3. 核对 `HEAD = origin/main`，按本批固定提交统一构建工作区。使用同目录的维护程序、安装器和 BF 工具。以下正式命令会替换两个私有 Skill、个人偏好和工具，并立即开启共享。
 
 ```powershell
-cargo build --locked --release --manifest-path Cargo.toml --target-dir .build/bridgepilot/cargo -p bridgepilot-maintenance
-if ($LASTEXITCODE -ne 0) { throw 'BP build failed' }
-$bp = & .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe install --dry-run | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'BP preview failed' }
-$bp.changes
-$bp.review
-& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe install --apply $bp.fingerprint
-if ($LASTEXITCODE -ne 0) { throw 'BP install failed' }
-& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe install --check
-if ($LASTEXITCODE) { throw 'BP skill verification failed' }
-& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe source --check
-if ($LASTEXITCODE) { throw 'BP source verification failed' }
+cargo build --locked --release --workspace --target-dir .build/bridgepilot/cargo
+if ($LASTEXITCODE) { throw 'BP/BF build failed' }
+& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe install --update
+if ($LASTEXITCODE) { throw 'Review BP, BF profile and Memory results separately' }
 ```
 
-BP 维护两个私有 Skill（`bridgepilot-update`、`bridgepilot-release`），退役旧版空锁 `skills/.bridgepilot.lock`，非空则报告用户决定。校验根 Cargo 清单、锁文件、BP 源码和 Skill，安装时只替换可由本检出同路径历史证明的旧版。安装前阅读[用户级恢复限制](#恢复与换机)，核对 `changes`、`empty` 以及 `blocked`。`install --check` 核对两个 Skill 并报告锁状态。校验成功后在新会话检查两个入口。维护工具留在源码根的 `.build/`，不安装常驻程序。
+依次检查私有入口、BF 个人环境、Memory 的输出。第三项必须为 `ready=true`。仅共享失败时先保留独立的安装结果，按[开启共享](#开启共享)处理，独立下游可继续。用户级安装不包括业务项目。新会话核对 `bridgepilot-update`、`bridgepilot-release` 的可用性。
+
+只读预览不拉取或构建。现成的维护程序 `install --dry-run` 仅预览私有入口和 BP 旧副本，`install --check` 也只核对这些内容。BF 用户环境另用同目录 `install.exe --user --replace-preferences --dry-run`，共享状态用 `memory --dry-run`。仅当工具就绪时运行。
 
 ### 旧版首次切换
 
-在新根执行 `bridgepilot-maintenance.exe source --check` 核验入口、官方检出与当前提交。批量发布到此为止，不运行后续安装或退役步骤。**首次安装**即使没有下游项目，也要按[准备 BF](#准备-bf)锁定构建，完成 [BF 个人环境](#bf-个人环境)及[开启共享](#开启共享)。**正常升级**按[升级 Skill](source/pilot/skills/bridgepilot-update/SKILL.md)保留原选仓范围，在每批个人环境检查后执行相同的共享步骤。
+从旧版流程进入时，读取快进后的本说明和 `source/pilot/skills/bridgepilot-update/SKILL.md`，继承用户明确的限制，使用上面的统一构建及 `install --update`。旧命令 `install --apply <fingerprint>` 只更新私有入口，未授权其他写入，不能作为完整 BP 升级结果。仅做过这一步时须接续新版完整流程。
 
-默认用户目录的旧专用检出是 `%USERPROFILE%\.bridgepilot-source`。旧版入口可能已在旧位置快进并安装两个新版 Skill。此时退出旧目录，重读新版升级入口，在新位置完成上述安装，继续同一次请求。不要移动、复制或合并旧检出，不创建兼容链接。若旧入口在更新之前因目录缺失而无法启动，直接按本页[安装和恢复](#安装和恢复)从官方重建。自定义 `CODEX_HOME` 不自动处理默认用户主目录的旧检出。
-
-```powershell
-$tool = '.\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe'
-& $tool source --check
-if ($LASTEXITCODE) { throw 'Source verification failed' }
-$old = & $tool source --dry-run | ConvertFrom-Json
-if ($LASTEXITCODE) { throw 'Preserve old checkout and review' }
-$old
-```
-
-只有 `planned` 且核对 `source`、`commit`、`retire`、`prior` 和条目数均符合本次目标后，才从新根执行下段。预览或 `current` 跳过。该命令只允许退役固定旧检出。`source --check` 只核对现行工作根和入口，旧目录状态以 `source --dry-run` 为准。当前 `source --help` 还会列出共用的 `--retire`、`--preserve`，此子命令明确拒绝这两个逐文件参数。
-
-```powershell
-if ($old.status -eq 'planned') {
-    & $tool source --apply $old.fingerprint
-    if ($LASTEXITCODE) { throw 'Check the reported retirement result' }
-    $after = & $tool source --dry-run | ConvertFrom-Json
-    if ($LASTEXITCODE -or $after.status -ne 'current') { throw 'Review remaining source' }
-}
-```
-
-旧检出及其中可重建的构建缓存、旧运行产物会直接删除，成功后无恢复副本。先关闭旧程序。遇到本地提交、未提交修改、未识别文件、其他工作树、目录联接或占用时停止退役并报告。若执行中断，不得推断旧目录已删除，按实际残留核查，不影响独立的新检出。
-
-BP 10 起，`targets` 不再依赖个人仓库清单。提示 `repositories.txt missing` 时按上述步骤安装，不创建空名单，不补登记。
-
-BP 安装命令的 `review` 返回相对路径列表。每次检查只报告旧 `.runtime/keep-config/repositories.txt` 路径，不解析内容，不参与选仓。发现时只问“退役 / 保留”，无答复和保留均不动，下次重问。将选择原样传给 `bridgepilot-maintenance.exe install --dry-run`，例如 `--preserve .runtime/keep-config/repositories.txt`。选择退役时改用 `--retire`。复查预览后以同样选择和最新 `--apply <fingerprint>` 应用，随后去掉选择执行 `install --check`。只有明确选择退役才读取旧清单的原始字节用于摘要与本次回滚。链接、权限或归属不明时保留并报告。不得删除父目录、生成替代名单或将历史地址写入其他配置。只读预览和发布均不执行退役。
+个人安装已成功后，在专用根执行 `& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe source --update`。这一步检查旧专用检出，核实官方来源、Git 引用和本地文件后才退役。只读查看旧检出使用 `source --dry-run`。有冲突时保护现场，不手工删除或合并。日常核实当前检出使用 `source --check`，不重复安装。
 
 ### 原生项目发现
 
 1. 主对话调用 Codex 的 `list_projects`。仅取本机 Git 项目，逐一展开 `rootPaths`，保留每个根对应的项目标签。即使同一个根也出现在另一个项目中，仍传入两次关联。列表不可用时停止选仓；空列表报告零候选。禁止扫描磁盘、缓存名单、自动克隆或将列表外路径追加为候选。
 2. 使用专用检出的维护程序，将每个根以独立 `--candidate` 参数传入，按相同顺序逐个传 `--label`。没有标签时可全部省略标签参数。将用户指定的每个项目名、绝对路径或完整无凭据地址分别传给 `--project`。名称按仓库短名或原生显示名匹配，路径和地址用于缩小范围。空选择、歧义或无匹配均不能扩为全量。仅省略全部选择条件才表示默认范围。
-3. 维护程序验证 Git 根、唯一来源和实际推送端点，按根去重并排除 BP 本身。对照工厂当前或可信历史公共区验证 `AGENTS.md`。缺少 `.deps` 时仍能识别受管项目并补装，清空骨架临时产物不影响判定。单有目录或标记不能证明接入。程序不运行候选提供的工具或脚本。
-4. 核对 `projects`、`rejected` 和 `batch_hash`。每次写入或发布前重新取得原生列表并重建参数，保留原选择再传 `--expect`。批次指纹包含根和标签关联、选择、仓库、分支、端点及接入判定，不绑定输入顺序、缓存或工具版本。发生变更时停止受影响批次，报告差异，不悄悄增补或替换。每个目标仍须单独核对自己的安装指纹或发布条件。
+3. 维护程序验证真实 Git 根与实际推送端点，排除工厂，按根去重。接入判定需要完整公共区和项目区边界，还要有骨架 Hook 标识或维护文件，不依赖公共区旧版摘要。无工具的干净克隆可重新补装。
+4. 正常升级固定一次列表，保留选择，核对 `projects` 和 `rejected`。写入前逐仓核对根、分支、仓库及实际推送端点，身份变化时跳过，不将新项目加入本批。仅向同目录的 `install.exe` 传递复核通过的 `matched` 根，重复传 `--project` 配合 `--update`。正式发布仍须按独立发布规则刷新列表和复核批次指纹。
 
 | 编号 | 结果 | 操作 |
 |---|---|---|
@@ -305,7 +192,7 @@ BP 安装命令的 `review` 返回相对路径列表。每次检查只报告旧 
 | 4 | `ambiguous`、`missing` | 显示候选，歧义由用户指定唯一绝对根并重新选仓。无匹配则停止该项。 |
 | 5 | `blocked`、`rejected` | 推送目标不可验证，或根目录、来源不合格或属于工厂。按原因报告并排除。 |
 
-下面只演示只读选仓。实际调用必须使用当前原生列表中的根和标签。复查时以新列表重建候选参数，不复用历史快照。
+以下示例仅演示只读选仓。根据本次真实列表构造参数。
 
 ```powershell
 $roots = @('--candidate','D:\Work\Alpha','--label','Alpha','--candidate','D:\Work\Beta','--label','Beta')
@@ -314,13 +201,9 @@ $batch = & .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe target
 if ($LASTEXITCODE -ne 0) { throw 'Invalid BP selection' }
 $batch.projects
 $batch.rejected
-# Rebuild $roots from a fresh list_projects result before rechecking.
-& .\.build\bridgepilot\cargo\release\bridgepilot-maintenance.exe targets @roots @scope --expect $batch.batch_hash
-if ($LASTEXITCODE -ne 0) { throw 'Re-evaluate changed batch' }
 ```
 
-- [升级](source/pilot/skills/bridgepilot-update/SKILL.md)先更新 BP 自身，重读新版 Skill 后才发现项目。明确指定但无合格目标时停止后续写入。否则锁定构建 BF 一次，执行一次[个人环境](#bf-个人环境)，然后逐仓升级。仅希望变更项目时直接使用 BF 的 `--project`。预览不联网、构建、安装或写入。升级不提交或发布。
-- [正式发布](source/pilot/skills/bridgepilot-release/SKILL.md)未指定项目时必须先列明合格目标、路径、分支和实际发布端点，用户确认本轮范围后才执行。已明确指定且唯一匹配时不重复确认。逐仓遵守项目原生 `git-sync release`，不更新自身、不安装或清理。单项失败保留现场，其他独立项目可继续，用户要求全部就绪时按该条件执行。
+[批量升级](source/pilot/skills/bridgepilot-update/SKILL.md)不会提交或发布。[批量发布](source/pilot/skills/bridgepilot-release/SKILL.md)不触发升级或共享，按原有范围及授权执行。
 
 ### BP 自身发布
 

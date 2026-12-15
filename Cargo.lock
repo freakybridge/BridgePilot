@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-utility"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "atomicwrites",
@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "bridgeforge"
-version = "26.5.0"
+version = "27.0.0"
 dependencies = [
  "anyhow",
  "atomicwrites",
@@ -123,7 +123,6 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "tempfile",
  "toml_edit",
  "tree-sitter",
  "tree-sitter-bash",
@@ -134,14 +133,13 @@ dependencies = [
 
 [[package]]
 name = "bridgepilot-maintenance"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "bridge-utility",
  "clap",
  "regex",
  "serde_json",
- "toml_edit",
  "walkdir",
 ]
 
