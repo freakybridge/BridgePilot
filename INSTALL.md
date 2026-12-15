@@ -25,7 +25,9 @@ if ($LASTEXITCODE -ne 0) { throw 'BF build failed' }
 
 ## BF 项目安装和升级
 
-从已核实的 BF 源码根运行。先确认项目授权、真实 Git 根、AGENTS、INSTALL 及配置。首次接入仅创建缺失的文档种子。已有项目文档、业务 Hook、私有 Skill 和 AGENTS 项目区保持原样。公共区及明确受管文件即使改过也会被覆盖。
+从已核实的 BF 源码根运行。先确认项目授权、真实 Git 根、AGENTS、INSTALL 及配置。首次接入仅创建缺失的文档种子。安装器保留已有项目文档、业务 Hook、私有 Skill 和 AGENTS 项目区，覆盖公共区及明确受管文件。
+
+由 Agent 升级时，必须按本次源码的[项目文档核对](source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md#项目文档核对)逐仓处理，包括安装器报告 `current` 的项目。只读预览列出拟改项。直接运行 CLI 仅核对和更新受管资产，安装指纹及回滚不包含 Agent 的文档修订。
 
 ```powershell
 $project = 'D:\Work\Example'

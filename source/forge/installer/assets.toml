@@ -6,7 +6,7 @@
 "codex.agent.xhigh-auditor" = { mode = "managed", target = ".codex/agents/xhigh-auditor.toml", source = "source/forge/templates/agents/xhigh-auditor.toml", sha256 = "0d888ed003879a02724a02cc1ab391468b2fe4fbd96a35c5b6dc1e5d21118044" }
 "codex.config" = { mode = "defaults", target = ".codex/config.toml", source = "source/forge/templates/config.toml", sha256 = "9f5877b1cf54d11eb8a059edd09e3848c9192c3808fe40c825f77e7dd936abe4" }
 "codex.hooks-config" = { mode = "hooks", target = ".codex/hooks.json", source = "source/forge/templates/hooks.json", sha256 = "2ec134de2f3c73e999fb8bf51b8b937c7c357b38dc9113d96d46da17209e9732" }
-"codex.project-workflow.bridgeforge-codex.maintenance.md" = { mode = "managed", target = ".codex/maintenance/bridgeforge-codex/MAINTENANCE.md", source = "source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md", sha256 = "4dc5130361bb0bc56f0c7c7c3f6dee761ce3a39dcbc49d526d0fc3fd1e65035a" }
+"codex.project-workflow.bridgeforge-codex.maintenance.md" = { mode = "managed", target = ".codex/maintenance/bridgeforge-codex/MAINTENANCE.md", source = "source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md", sha256 = "365116dd5115141c2e99fcbe8110097b642a5190266c1b3339dd0874019930e8" }
 "codex.project-workflow.change-estimate.skill.md" = { mode = "managed", target = ".codex/maintenance/bridgeforge-codex/skills/change-estimate/SKILL.md", source = "source/forge/templates/internal/change-estimate/SKILL.md", sha256 = "f837152fcef5d3dafe58723bf90ca015f23d02dff118ccb1fb0c009c633e1f72" }
 "codex.internal.sync-docs" = { mode = "managed", target = ".codex/maintenance/bridgeforge-codex/skills/sync-docs/SKILL.md", source = "source/forge/templates/internal/sync-docs/SKILL.md", sha256 = "b26e16a74d0f8de09df66290481e359b448f341f790375d4796ec7af13817797" }
 "codex.project-workflow.archive-scan.skill.md" = { mode = "managed", target = ".codex/skills/archive-scan/SKILL.md", source = "source/forge/templates/skills/archive-scan/SKILL.md", sha256 = "81741eacc43e4c7d297772c031f26638f269444c7eab3c72ca9d34d73cb2f955" }
@@ -37,7 +37,7 @@
 "tool.guard_writes" = { mode = "tool", target = ".deps/bridgeforge/bin/guard_writes.exe", source = "guard_writes" }
 "root.gitattributes" = { mode = "lines", target = ".gitattributes", source = "source/forge/templates/.gitattributes", sha256 = "489fb811f97deb0befb181e8eda6330bd155b6e1a3d7cc4b717391c31cf870f0" }
 "root.artifact-ignore" = { mode = "lines", target = ".gitignore", source = "source/forge/templates/.gitignore", sha256 = "2d0fcba611d6475db2274ac4a26d2c073f08c9015409af1f68ced93278e07e31" }
-"root.agents" = { mode = "public", target = "AGENTS.md", source = "source/forge/templates/AGENTS.md", sha256 = "2bac3f1f72c44972224ec57e05db3caa2cad1a3bc49cb214a3a7e3979530c53a" }
+"root.agents" = { mode = "public", target = "AGENTS.md", source = "source/forge/templates/AGENTS.md", sha256 = "2c5452758250317dafdea35a58489cb779c99f50294dbcfb5d89b9bc366be68c" }
 "codex.user-agents" = { mode = "user", target = "AGENTS.md", source = "source/forge/installer/user-agents.md", sha256 = "73381a3744d898c3b6c66678d0b250e7e64c94541ac45c60403f07da496aa57a" }
 "tool.sync_memory" = { mode = "user_tool", target = "bridgeforge/bin/sync_memory.exe", source = "sync_memory" }
 

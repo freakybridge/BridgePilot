@@ -20,4 +20,4 @@ argument: 可选 --dry-run，可重复 --project <项目名、绝对路径或完
 
 5. 主对话每批调用一次 Codex `list_projects`，按专用根 INSTALL“原生项目发现”展开所有本机 Git 根和标签关联，将配对的 `--candidate`、`--label` 与原始选择传给 `bridgepilot-maintenance.exe targets`。列表不可用时停止选仓，不用旧名单、历史会话或磁盘扫描补充。不自动纳入新项目。歧义时由用户指定唯一实际根，再用原列表重新选仓。
 6. 仅升级 `matched`。跳过工厂、未接入、身份异常和未匹配目标，首次接入另获授权。核实目标的 AGENTS、INSTALL、真实 Git 根、分支及实际推送端点，排除身份变化者。读同批 `source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md`，用同一个 `install.exe` 顺序处理合格根，每根重复传 `--project <根>`，正式操作加 `--update`，预览仅加 `--dry-run`。没有目标时不调用。迁移须另核对本机数据和读写链路。
-7. 汇报版本、安装与共享结果、异常及保留原因。区分列表为空、无匹配和无变化。逐仓读回结果，失败不重做成功项。不得修改业务代码、停用保护、提交或发布。
+7. 逐仓读回结果，按上述 MAINTENANCE.md 的“项目文档核对”执行，含无变化和预览场景。汇报版本、安装、文档与共享结果及异常。区分列表为空、无匹配和无变化，失败不重做成功项。不得修改业务代码、停用保护、提交或发布。
