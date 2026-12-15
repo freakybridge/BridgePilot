@@ -1,6 +1,6 @@
 # BridgePilot
 
-**BridgePilot（BP）负责跨仓库批量维护，BridgeForge（BF）提供每个项目使用的开发骨架。** 两者可以独立使用。
+**BridgePilot（BP）统一维护当前、指定或全部下游项目，BridgeForge（BF）提供每个项目使用的开发骨架。**
 
 | 要做什么 | Codex 入口 |
 |---|---|
@@ -13,7 +13,7 @@
 
 批量操作直接从 [Codex 原生项目列表](INSTALL.md#原生项目发现) 发现本机下游，无需登记仓库。未指定目标时，升级覆盖全部已核实接入的下游，发布则先列出候选并确认范围。旧入口提示缺少清单时请按[首次切换](INSTALL.md#旧版首次切换)更新 BP。
 
-升级先更新 BP，再为本机安装或更新 BF 用户级工具并检查历史资产，最后逐仓升级。指定单仓仍维护一次用户环境。只维护一个项目且不改用户环境时，直接使用 [BF 项目安装](INSTALL.md#bf-项目安装和升级)。
+向 Agent 说“对 HoldemTrainer 进行骨架 update”等同于 `$bridgepilot-update --project HoldemTrainer`。指定单仓只限定项目范围，仍维护一次个人环境。明确要求独立 BF、不改个人环境或本轮不共享时，使用 [BF 项目安装](INSTALL.md#bf-项目安装和升级)。
 
 用户级骨架资产统一放在 `<CODEX_HOME>/bridgeforge/`。专用源码位于 `source/`，工具位于 `bin/`，启用 Memory 共享时才需要 `memory/`。常规升级发现源码缺失会重新获取官方 main。首次安装或旧版引导见 [BP 批量维护](INSTALL.md#bp-批量维护)。
 

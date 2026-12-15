@@ -6,8 +6,8 @@
 
 | 目的 | 从哪里开始 |
 |---|---|
-| 批量维护多个项目，安装两个 BP 私有 Skill | [BP 批量维护](#bp-批量维护) |
-| 新建、接入或升级单个项目 | [BF 项目安装和升级](#bf-项目安装和升级) |
+| 由 Agent 升级当前、指定或全部下游，安装 BP 私有 Skill | [BP 批量维护](#bp-批量维护) |
+| 首次接入，或明确指定独立 BF、不更新个人环境或不共享 | [BF 项目安装和升级](#bf-项目安装和升级) |
 | 更换电脑或安装用户偏好 | [BF 个人环境](#bf-个人环境) |
 | 多电脑共享 Memory | [开启共享](#开启共享) |
 | 开发本仓库 | [工厂自用](#工厂自用) |
@@ -25,7 +25,7 @@ if ($LASTEXITCODE -ne 0) { throw 'BF build failed' }
 
 ## BF 项目安装和升级
 
-从已核实的 BF 源码根运行。先确认项目授权、真实 Git 根、AGENTS、INSTALL 及配置。首次接入仅创建缺失的文档种子。安装器保留已有项目文档、业务 Hook、私有 Skill 和 AGENTS 项目区，覆盖公共区及明确受管文件。
+以下为安装器的项目步骤。Agent 升级单仓也先走 [BP 升级入口](source/pilot/skills/bridgepilot-update/SKILL.md)，仅在[选择入口](#选择入口)列出的独立场景直接使用 BF。先确认项目授权、真实 Git 根、AGENTS、INSTALL 及配置。首次接入仅创建缺失的文档种子。安装器保留已有项目文档、业务 Hook、私有 Skill 和 AGENTS 项目区，覆盖公共区及明确受管文件。
 
 由 Agent 单仓或批量升级时，逐仓执行[项目文档核对](source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md#项目文档核对)和[骨架版本收口](source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md#骨架版本收口)，包括安装器报告 `current` 的项目。只读预览列出拟改项。直接运行 CLI 仅处理受管资产，安装指纹和回滚不涵盖 Agent 对项目文档、版本文件及变更说明的修订。
 
@@ -111,7 +111,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Memory sync failed' }
 
 ## BP 批量维护
 
-BP 使用两个私有 Skill。批量工作从允许访问这批项目的主对话发起。若当前控制对话绑定其他项目且项目 Hook 禁止跨仓写入，先保留受阻项，切勿停用保护或绕过平台审批。需要 Windows、Git、Codex、Rust/Cargo 1.88+ 和一个独立的官方源码检出。开发仓库和正在使用的专用检出分开。所有 BP 命令均从这个专用检出的真实 Git 根运行。
+Agent 升级下游默认使用 `$bridgepilot-update`，指定单仓用 `--project <项目>`。遇到“当前项目”先固定原始 Git 根。入口不可用时报告并按下文恢复，不自动降级到 BF。仅由有权访问目标的主对话执行，禁止停用保护或绕过审批。所有 BP 命令均从独立官方专用检出的真实 Git 根运行。
 
 ### 安装和恢复
 

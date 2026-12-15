@@ -1,6 +1,6 @@
 # 从上游更新项目骨架
 
-使用 [INSTALL.md](../../../INSTALL.md) 固定官方来源、工具链、程序和真实 Git 根。单项目流程见[安装事务](codex-project-sync.md)。批量操作由 [BP 私有升级 Skill](../../../source/pilot/skills/bridgepilot-update/SKILL.md) 选择目标，逐仓执行相同的操作。
+使用 [INSTALL.md](../../../INSTALL.md#选择入口) 固定入口、来源、工具和真实 Git 根。单仓与多仓默认都由 [BP 升级 Skill](../../../source/pilot/skills/bridgepilot-update/SKILL.md) 选择目标，逐仓执行[安装事务](codex-project-sync.md)。
 
 1. 继承用户明确的范围。独立 BF 项目更新不触发个人维护。BP 正式升级每批维护一次用户环境，重新开启 Memory。两者都不附带业务改动、提交或发布。工厂自身只走 `--factory`。
 2. 核对本机项目指令、业务 Hook、版本和实际工具。检查并发改动、额外 JSON、未知同名资产和旧目录的读写链路。受管目标按清单强制刷新，未知归属保留。
@@ -9,3 +9,9 @@
 5. Agent 逐仓执行同批[项目文档核对](../../../source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md#项目文档核对)和[骨架版本收口](../../../source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md#骨架版本收口)，分别报告结果。新会话中的 Skill 发现、真实 Hook 和业务运行须另有证据。一个项目的结果不能代替另一个项目的验证。
 
 工厂开发验证限本仓和隔离样本。真实下游验证只使用单独获准的测试 worktree。反方向见[通用改进回灌](reverse-sync-playbook.md)。
+
+## 升级入口统一验收
+
+2026-12-15，用户通过 `$summary accept` 确认 BP `15.1.2.15102`、BF `28.1.2` 的升级入口修复。此前单仓请求可能直接进入 BF，从而跳过个人环境维护。现在指定项目只限定下游范围，独立 BF 例外见[选择入口](../../../INSTALL.md#选择入口)。
+
+开发阶段锁定构建及工厂镜像核验通过。隔离样本覆盖单仓名称、当前根绝对路径、多仓及全量选仓。模拟服务验证了每批一次个人维护、停用后重开、任务补建、预览及独立 BF 不启用共享、错误账号拒绝和独立项目继续执行。临时测试文件 `scripts/tests/bp1512_fixture.cs` 和样本已清理。新会话自然语言选路、真实下游、真实同步和系统任务注册未验证。

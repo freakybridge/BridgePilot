@@ -1,20 +1,22 @@
 ---
 name: bridgepilot-update
-description: 更新本机 BP，统一用户级 AGENTS.md，每次安装或升级都重新开启每 15 分钟一次的 Memory 共享，并升级已接入 BF 的下游。支持指定项目和只读预览，不提交或发布。
+description: 用户要求升级下游骨架或进行骨架 update 时使用，包括当前项目、指定单仓、多仓和全量。正式升级同时维护个人环境并重新开启 Memory 共享。支持只读预览，不提交或发布。
 user_invocable: true
 argument: 可选 --dry-run，可重复 --project <项目名、绝对路径或完整仓库地址>
 ---
 
-# 批量升级
+# 下游骨架升级
 
-仅在明确要求升级时写入。未指定目标时处理全部符合条件的本机下游。把自然语言指定的每个名称、绝对路径或无凭据地址保留为一个 `--project`，包括重复传参的情形。空参数、未知参数或无法确定原始意图时停止，禁止退回全量。仅在主对话操作，不修改业务代码，不停用项目保护。
+自然语言请求与显式调用走同一流程。“只升级某项目”只限制下游范围，不能跳过个人环境。仅当用户明确指定独立 BF、要求不更新个人环境或本轮不共享时，才按授权范围走独立 BF。BP 入口不可用时报告受阻，不自动改走 BF。
+
+切换到专用检出前，先将“当前项目”解析为请求所在项目的真实 Git 绝对根。每个指定名称、绝对路径或无凭据地址传一个 `--project`，保留重复项。仅明确全量或显式调用本 Skill 且未指定目标时处理全部合格下游。空参数、未知参数、目标不明或无法核实当前根时停止，不扩大范围。仅主对话执行，咨询不写入。
 
 ## 个人环境
 
-1. 继承用户明确的范围和限制，旧入口的默认步骤不作为用户限制。正式操作前说明受管文件将直接覆盖、旧安装副本会清除、Memory 会重新开启并立即向既定 GitHub 私有仓库双向同步。若用户要求本轮不共享，不能运行完整 BP 安装，按已授权范围使用独立 BF。
+1. 继承用户明确的范围和限制，旧入口的默认步骤不作为用户限制。正式操作前说明会覆盖受管文件和用户级 AGENTS.md、清除已识别的旧安装副本、重新开启 Memory 并立即与既定 GitHub 私有仓库双向同步。只读预览从第 4 步开始。
 2. 用户根取绝对路径 `CODEX_HOME`，未设置时取 `%USERPROFILE%\.codex`。只用其下的 `bridgeforge/source` 专用检出，拒绝链接、嵌套、冲突和其他开发仓。按官方 [INSTALL.md](https://github.com/freakybridge/BridgePilot/blob/main/INSTALL.md) “BP 批量维护”核实唯一官方来源和干净 main，缺失时重建，否则仅安全快进。只从该根执行，读取更新后的本地安装说明与 `source/pilot/skills/bridgepilot-update/SKILL.md`，按新规则接续，不重复已完成步骤。
-3. 正式升级锁定构建整个工作区一次，成品统一在 `.build/bridgepilot/cargo/release/`。运行 `bridgepilot-maintenance.exe install --update` 一次，原生入口更新两个私有 Skill、BF 用户工具和用户偏好，每批强制开启 Memory（包括此前主动关闭、指定单仓、版本无变化或无下游）。检查各项输出、退出码和 `ready`。只有共享失败时，保留异常并继续独立项目，不能报全部成功。完成安装后按 INSTALL 的“旧版首次切换”处理旧专用检出，禁止手工强删。
-4. `--dry-run` 全程只读，跳过上面的获取、构建及所有写入。只用就绪的本地程序，分别预览 BP `install --dry-run`、BF `--user --replace-preferences --dry-run`、BP `source --dry-run` 和 `memory --dry-run`。缺失则报告未检查范围，不能联网、创建目录或切换到旧检出。
+3. 正式升级锁定构建整个工作区一次，成品统一在 `.build/bridgepilot/cargo/release/`。选仓前每批执行一次 `bridgepilot-maintenance.exe install --update`，更新私有 Skill、BF 用户工具及偏好，核实即时同步和每 15 分钟的任务。单仓、无变化、无下游及此前主动关闭都不跳过。只有退出码为零且 `ready=true` 才报告共享就绪。仅共享失败时单报原因并继续独立项目，其他安装失败停止依赖操作。按 INSTALL“旧版首次切换”处理旧检出，禁止手工强删。转第 5 步。
+4. 自然语言预览同 `--dry-run`，全程只读。按第 2 步只核实本地专用根和来源，不联网、构建、创建目录或切换到旧检出。只用就绪程序预览 BP `install --dry-run`、BF `--user --replace-preferences --dry-run`、BP `source --dry-run` 和 `memory --dry-run`。缺失则报告未检查范围。
 
 ## 下游
 

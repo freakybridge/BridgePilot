@@ -109,6 +109,7 @@
 - 公共 AGENTS 与下游模板以 `source/forge/templates/` 为准。BF 用户偏好的唯一来源是 `source/forge/installer/user-agents.md`。私有批量入口、业务规则和工厂约束不放入通用模板。
 - `source/forge/installer/assets.toml` 用稳定 ID、显式目标、策略和当前来源界定分发。受管文件按当前模板强制更新。只清除归属明确的旧资产和安装副本，不用通配符认领文件。Skill 或角色增删改名同步清单、引用和镜像。默认预览、`--dry-run` 和 `--check` 均零写入。写前核对目标及并发变动，写后校验，失败按本次写集在内存回滚，不生成安装备份。
 - 此仓只用 `install.exe --factory` 维护工厂镜像，禁止把本仓作为下游或写入骨架版本戳。既有工厂历史 JSON 仅作恢复资料，不新增、不分发，不参与现行流程。
+- 下游骨架升级（含自然语言指定单仓）默认使用 `$bridgepilot-update`，目标范围与独立 BF 例外按[升级入口](source/pilot/skills/bridgepilot-update/SKILL.md)处理。
 - BP 根 `VERSION` 与 BF 的 `source/forge/Cargo.toml` 分别为产品版本来源。其余包以各自原生清单为准。开发收口时用 BP 自己的前三段推导第四段，准备完整版本说明并标明 BF 源码版本。组件发布与 BP 组合发布分别授权，不推断外部安装状态。
 - 依照[上游同步](doc/0_architecture/design/sync-from-upstream-playbook.md)和[反向同步](doc/0_architecture/design/reverse-sync-playbook.md)界定传播范围。工厂验证只操作本仓和隔离样本。真实下游验证只在用户授权的测试 worktree 进行，批量业务任务另按本轮授权和目标仓库规则执行。Codex 原生项目列表仅供发现候选，不授予操作权限。
 - 重写后独立验证。按改动选择构建、检查和实测。Bug 关闭分别说明源码、产品传播、自用镜像、隔离样本、真实下游和运行时证据；缺项明确标出。不要以本仓通过推断已在下游安装、运行或发布。
