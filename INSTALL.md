@@ -207,6 +207,6 @@ $batch.rejected
 
 ### BP 自身发布
 
-只在开发仓库明确调用 `$git-sync release`。使用 [单仓发布流程](source/forge/templates/skills/git-sync/references/release.md)，先核对官方项目 `freakybridge/BridgePilot`、main、历史标签及发布范围。根 VERSION 前三段为基础版本，发布提交前用自身基础版本计算第四段，如 `8.0.0.8000`。在 CHANGELOG 对应的 BP 和 BF 区段移除未发布标记，说明本次 BF 源码版本和子包变化。BF 版本取 `source/forge/Cargo.toml`。
+开发收口时按[原生版本规则](doc/0_architecture/design/package-version-lifecycle.md)将 BP 自身前三段编码成第四段并写回根 VERSION，同时准备 CHANGELOG 的完整 BP 版本段和对应 BF 版本段。BF 版本取 `source/forge/Cargo.toml`，版本标题无需预填发布日期。按变化完成必要验证和工厂镜像同步，需构建全工作区时在根执行 `cargo build --locked --release --workspace --target-dir .build/bridgeforge/cargo`。
 
-固定发布提交后在干净检出运行 `cargo build --locked --release --workspace --target-dir .build/bridgeforge/cargo`，按变更验证成品、镜像、原生版本和锁。源码推送核实后使用 `bp-v<四段版本>` 注释标签和 `BridgePilot <四段版本>` 标题，在 GitHub 发布该版本说明。平台提供标签源码，无自定义附件，不含个人数据。具体核验以分支、标签指向、Release 和内容读回为准。独立组件发布需另行确定范围与授权。
+仅在开发仓明确调用 `$git-sync release` 才按[发布流程](source/forge/templates/skills/git-sync/references/release.md)发布。只读核对官方项目 `freakybridge/BridgePilot`、main、完整版本、说明和历史标签。复用普通同步，源码到达后创建指向固定提交的 `bp-v<四段版本>` 注释标签和 `BridgePilot <四段版本>` GitHub Release。仅发布源码与说明，无自定义附件。发布不改版本或说明，不构建、不安装，不触发共享。缺少必要输入时报告并停止，独立组件另行授权。

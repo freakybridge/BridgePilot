@@ -4,6 +4,8 @@ delivery_layout: flat
 
 # BridgePilot Documents
 
+- [工作流精简 V2](1_delivery/git-sync-performance/requirements_2026-12-15_workflow-v2.md)（TODO-066，零构建发布，隔离复测与工厂核验通过，2026-12-15 已验收）。
+
 - [BridgePilot 14 强制安装与升级](1_delivery/upgrade-cleanup/requirements_2026-12-15_forced-upgrade.md)（TODO-065，3,494 行，隔离验证和工厂复查通过，2026-12-15 已验收）。
 
 - [BridgePilot V6 · 统一用户级源码位置](1_delivery/upgrade-cleanup/requirements_2026-12-14_unified-source-v6.md)（TODO-064，3,500 行，隔离验证及工厂检查通过，用户现场待验证）。

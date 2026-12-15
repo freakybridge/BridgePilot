@@ -5,18 +5,12 @@ user_invocable: true
 argument: 无参数、accept 或 switch
 ---
 
-# summary — 经验、验收与交接记录
+# summary — 经验、验收与交接
 
-| 调用 | 本次记录 |
-|---|---|
-| `$summary` | 有增量的经验与必要索引 |
-| `$summary accept` | 同上，加用户验收决定及相关 TODO；验收通过后清理验收范围内的全部测试代码 |
-| `$summary switch` | 同上，加下一次接续所需信息 |
+按[共用流程](references/ordinary-mode.md)执行一次。无参数只写新增经验。精确参数 `accept` 表示用户确认本次交付，合并[验收与清理](references/acceptance-mode.md)。`switch` 合并[接续信息](references/switch-mode.md)。其他参数（含“同意验收”）只说明用法。只读请求只预览。
 
-三模式直接沿[共用流程](references/ordinary-mode.md)执行一次；accept 加读[验收差异](references/acceptance-mode.md)，switch 加读[交接差异](references/switch-mode.md)。不先完整执行普通 summary 再启动另一套流程。
+除验收通过后清理相关测试外，只写获准的记录。普通总结和交接不结算 TODO。不得改业务代码、规则、AGENTS、Hook、配置或 Memory，不自动归档、开发、构建、测试或同步 Git。
 
-精确参数 accept 表示用户确认本次交付符合需求；必要证据缺失或已知 blocker 仍须如实保留。旧参数“同意验收”和其他参数只说明以上用法，不写入。用户要求只读时仅解释或预览。
-
-仅保存本次授权的记录；accept 验收通过后按验收范围清理全部测试代码及其专属引用，普通 summary 和 switch 不修改测试。除此之外不修改业务代码、规则、AGENTS、Hook、配置或 Memory，不自动归档、提交、推送、发布或补做 develop。经验、工程验证、用户验收和发布状态分别表述。
+同轮另有 `git-sync` 或发布授权时，合并独立读取，先完成本阶段写入，再按 Git 流程核实最终差异。一次汇报，分清验收与发布结果。
 
 $ARGUMENTS
