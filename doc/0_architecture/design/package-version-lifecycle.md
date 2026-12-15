@@ -14,7 +14,7 @@
 
 ## 组合版本
 
-在最终验证前，第四段按所采用 BP 的前三段计算，公式为 `major × 1000 + minor × 100 + patch`。major 至少为 1，minor 范围 0～9，patch 范围 0～99。已有第四段先核对再替换，不追加第五段，不得复用或倒退已发布版本。
+开发时在最终验证前按[组合版本规则](../../../source/forge/templates/skills/develop/references/completion-release.md)确定完整版本。纯骨架升级由 Agent 复用同一规则完成[骨架版本收口](../../../source/forge/templates/maintenance/bridgeforge-codex/MAINTENANCE.md#骨架版本收口)，不必另做业务开发。产品版本和变更说明已就绪时，可单独授权正式发布。
 
 例如业务版本 1.2.3 使用 BP 8.0.0，发布版本为 1.2.3.8000。即使其他检出已经升级至 8.1.0，仍以目标项目核实过的安装程序 `--identity` 与项目原生依据为准。BP 自身按根 VERSION 的前三段计算。子包不带第四段。
 
